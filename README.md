@@ -37,6 +37,16 @@ Grab `Twiddle.ipa` from [Releases](../../releases). The [`nightly`](../../releas
 - **SideStore / AltStore:** add the source `https://github.com/jossammil/twiddle/releases/latest/download/apps.json`, or install the `.ipa` directly. Installed this way, Bluetooth also works in the background.
 - **Xcode:** see *Build* below.
 
+### Updating
+
+Twiddle checks GitHub for newer builds (**Settings → Updates**) and shows a dot on the settings button when one is ready. iOS doesn't let an app replace itself, so Twiddle hands the update to whatever installed it:
+
+- **LiveContainer:** Twiddle copies the download link and switches back to LiveContainer's app list. Tap **+ → Install from URL**, paste, and choose **Replace**. Your settings and macros are kept.
+- **SideStore / AltStore:** Twiddle opens the store's install link directly.
+- Or download the `.ipa` in Safari.
+
+Choose **Nightly** to get every change from `main`, or **Releases only** for tagged versions.
+
 ## Pair
 
 1. Open Twiddle on the iPhone.
