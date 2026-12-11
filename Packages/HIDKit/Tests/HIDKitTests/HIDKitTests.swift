@@ -1,0 +1,233 @@
+import Foundation
+import Testing
+@testable import HIDKit
+
+@Suite struct DescriptorTests {
+    /// Walks the short items of the descriptor and checks it is well formed:
+    /// item sizes fit, collections balance, report IDs are the ones we expect.
+    @Test func descriptorIsWellFormed() {
+        let bytes = ReportDescriptor.bytes
+        var i = 0
+        var depth = 0
+        var reportIDs: [UInt8] = []
+        while i < bytes.count {
+            let prefix = bytes[i]
+            let size = [0, 1, 2, 4][Int(prefix & 0x03)]
+            let tag = prefix & 0xFC
+            #expect(i + size < bytes.count, "item at \(i) overruns")
+            if tag == 0xA0 { depth += 1 }
+            if tag == 0xC0 { depth -= 1; #expect(depth >= 0) }
+            if tag == 0x84 { reportIDs.append(bytes[i + 1]) }
+            i += 1 + size
+        }
+        #expect(depth == 0)
+        #expect(reportIDs == [1, 2, 3, 4])
+    }
+
+    /// Sums Report Size × Report Count for Input items per report ID.
+    @Test func inputSizesMatchBuilder() {
+        let bytes = ReportDescriptor.bytes
+        var i = 0
+        var reportSize = 0, reportCount = 0
+        var current: UInt8 = 0
+        var bits: [UInt8: Int] = [:]
+        while i < bytes.count {
+            let prefix = bytes[i]
+            let size = [0, 1, 2, 4][Int(prefix & 0x03)]
+            let tag = prefix & 0xFC
+            var value = 0
+            for k in 0..<size { value |= Int(bytes[i + 1 + k]) << (8 * k) }
+            switch tag {
+            case 0x74: reportSize = value
+            case 0x94: reportCount = value
+            case 0x84: current = UInt8(value)
+            case 0x80: bits[current, default: 0] += reportSize * reportCount
+            default: break
+            }
+            i += 1 + size
+        }
+        #expect(bits[1] == ReportDescriptor.Size.keyboard * 8)
+        #expect(bits[2] == ReportDescriptor.Size.mouse * 8)
+        #expect(bits[3] == ReportDescriptor.Size.consumer * 8)
+        #expect(bits[4] == ReportDescriptor.Size.system * 8)
+
+        let baseline = ReportBuilder.baselineReports
+        for report in baseline {
+            #expect(report.payload.count * 8 == bits[report.id])
+        }
+    }
+}
+
+@Suite struct ReportBuilderTests {
+    @Test func keyComboProducesOrderedReports() {
+        var b = ReportBuilder()
+        let reports = b.apply(KeyCombo([.command, .shift], .digit4).events)
+        #expect(reports.map(\.payload) == [
+            [0x02, 0, 0, 0, 0, 0, 0, 0],
+            [0x0A, 0, 0, 0, 0, 0, 0, 0],
+            [0x0A, 0, 0x21, 0, 0, 0, 0, 0],
+            [0x0A, 0, 0, 0, 0, 0, 0, 0],
+            [0x02, 0, 0, 0, 0, 0, 0, 0],
+            [0x00, 0, 0, 0, 0, 0, 0, 0],
+        ])
+        #expect(reports.allSatisfy { $0.id == 1 })
+    }
+
+    @Test func movesAccumulateFractions() {
+        var b = ReportBuilder()
+        #expect(b.apply(.move(dx: 0.4, dy: -0.4)).isEmpty)
+        let r = b.apply(.move(dx: 0.7, dy: -0.7))
+        #expect(r.count == 1)
+        #expect(r[0].payload == [0, 1, 0, 0xFF, 0xFF, 0, 0])
+    }
+
+    @Test func largeMovesSplit() {
+        var b = ReportBuilder()
+        let r = b.apply(.move(dx: 40000, dy: 0))
+        #expect(r.count == 2)
+    }
+
+    @Test func buttonsPersistInMoves() {
+        var b = ReportBuilder()
+        _ = b.apply(.button(.left, down: true))
+        let r = b.apply(.move(dx: 3, dy: 0))
+        #expect(r[0].payload[0] == 1)
+        let up = b.apply(.button(.left, down: false))
+        #expect(up[0].payload == [0, 0, 0, 0, 0, 0, 0])
+    }
+
+    @Test func consumerPressRelease() {
+        var b = ReportBuilder()
+        let r = b.apply(InputEvent.press(.volumeUp))
+        #expect(r.map(\.payload) == [[0xE9, 0x00], [0x00, 0x00]])
+        #expect(r.allSatisfy { $0.id == 3 })
+    }
+
+    @Test func rolloverDropsOldestKey() {
+        var b = ReportBuilder()
+        for usage in [KeyUsage.a, .b, .c, .d, .e, .f, .g] { _ = b.apply(.key(usage, down: true)) }
+        #expect(b.keys == [.b, .c, .d, .e, .f, .g])
+    }
+
+    @Test func coalescerMergesSameButtons() {
+        let b = ReportBuilder()
+        var first = b.mouseReport(dx: 5, dy: -3, wheel: 0, pan: 0)
+        let next = b.mouseReport(dx: 2, dy: 1, wheel: 1, pan: 0)
+        #expect(ReportCoalescer.merge(next, into: &first))
+        #expect(first == b.mouseReport(dx: 7, dy: -2, wheel: 1, pan: 0))
+    }
+}
+
+@Suite struct KeyMapTests {
+    @Test func typesShiftedAndPlain() {
+        let (events, skipped) = KeyMap.events(typing: "Hi!")
+        #expect(skipped == 0)
+        var b = ReportBuilder()
+        let keyDowns = b.apply(events).filter { $0.payload[2] != 0 }.map { ($0.payload[0], $0.payload[2]) }
+        #expect(keyDowns.map(\.0) == [0x02, 0x00, 0x02])
+        #expect(keyDowns.map(\.1) == [0x0B, 0x0C, 0x1E])
+    }
+
+    @Test func foldsSmartQuotesAndSkipsEmoji() {
+        let (events, skipped) = KeyMap.events(typing: "it’s 😀")
+        #expect(skipped == 1)
+        #expect(events.count == KeyMap.events(typing: "it's ").events.count)
+    }
+
+    @Test func keysymsCoverBasics() {
+        #expect(KeyMap.keysym(for: .a) == 0x61)
+        #expect(KeyMap.keysym(for: .returnKey) == 0xFF0D)
+        #expect(KeyMap.keysym(for: .f12) == 0xFFC9)
+        #expect(KeyMap.keysym(for: .leftGUI) == 0xFFE7)
+    }
+
+    @Test func labels() {
+        #expect(KeyMap.label(for: .f5) == "F5")
+        #expect(KeyMap.label(for: .q) == "Q")
+        #expect(KeyMap.label(for: .slash) == "/")
+    }
+}
+
+@Suite struct GestureTests {
+    func mapper() -> GestureMapper {
+        var s = GestureSettings()
+        s.acceleration = false
+        s.pointerSpeed = 1
+        return GestureMapper(settings: s)
+    }
+
+    @Test func oneFingerMoves() {
+        var g = mapper()
+        _ = g.update(touches: [TouchPoint(id: 1, x: 0, y: 0)], time: 0)
+        let e = g.update(touches: [TouchPoint(id: 1, x: 10, y: 5)], time: 0.016)
+        #expect(e == [.move(dx: 10, dy: 5)])
+    }
+
+    @Test func tapClicks() {
+        var g = mapper()
+        _ = g.update(touches: [TouchPoint(id: 1, x: 0, y: 0)], time: 0)
+        let e = g.update(touches: [], time: 0.1)
+        #expect(e == InputEvent.click(.left))
+    }
+
+    @Test func twoFingerTapRightClicks() {
+        var g = mapper()
+        _ = g.update(touches: [TouchPoint(id: 1, x: 0, y: 0)], time: 0)
+        _ = g.update(touches: [TouchPoint(id: 1, x: 0, y: 0), TouchPoint(id: 2, x: 30, y: 0)], time: 0.01)
+        let e = g.update(touches: [], time: 0.12)
+        #expect(e == InputEvent.click(.right))
+    }
+
+    @Test func tapThenDragHoldsButton() {
+        var g = mapper()
+        _ = g.update(touches: [TouchPoint(id: 1, x: 0, y: 0)], time: 0)
+        _ = g.update(touches: [], time: 0.1)
+        let down = g.update(touches: [TouchPoint(id: 2, x: 0, y: 0)], time: 0.2)
+        #expect(down == [.button(.left, down: true)])
+        _ = g.update(touches: [TouchPoint(id: 2, x: 40, y: 0)], time: 0.3)
+        let up = g.update(touches: [], time: 0.6)
+        #expect(up == [.button(.left, down: false)])
+    }
+
+    @Test func twoFingerScrollNaturalOnMac() {
+        var g = mapper()
+        let a0 = TouchPoint(id: 1, x: 0, y: 100), b0 = TouchPoint(id: 2, x: 40, y: 100)
+        _ = g.update(touches: [a0], time: 0)
+        _ = g.update(touches: [a0, b0], time: 0.01)
+        _ = g.update(touches: [TouchPoint(id: 1, x: 0, y: 90), TouchPoint(id: 2, x: 40, y: 90)], time: 0.02)
+        let e = g.update(touches: [TouchPoint(id: 1, x: 0, y: 80), TouchPoint(id: 2, x: 40, y: 80)], time: 0.03)
+        guard case let .scroll(_, dy) = e.first else {
+            Issue.record("expected scroll, got \(e)")
+            return
+        }
+        #expect(dy > 0) // fingers up → wheel up on a natural-scrolling Mac
+    }
+
+    @Test func threeFingerSwipeUpIsMissionControl() {
+        var g = mapper()
+        let t = { (y: Double) in [TouchPoint(id: 1, x: 0, y: y), TouchPoint(id: 2, x: 30, y: y), TouchPoint(id: 3, x: 60, y: y)] }
+        _ = g.update(touches: t(200), time: 0)
+        _ = g.update(touches: t(180), time: 0.02)
+        let e = g.update(touches: t(100), time: 0.05)
+        #expect(e == SystemAction.missionControl.combo(for: .mac).events)
+        #expect(g.update(touches: t(20), time: 0.08).isEmpty) // fires once
+    }
+}
+
+@Suite struct MacroTests {
+    @Test func roundTripsJSON() throws {
+        let page = MacroPage(name: "Test", macros: [
+            Macro(title: "Shot", icon: "camera", steps: [.combo(KeyCombo([.command, .shift], .digit4)), .delay(milliseconds: 100), .text("hi"), .consumer(.mute)]),
+        ])
+        let data = try JSONEncoder().encode(page)
+        let decoded = try JSONDecoder().decode(MacroPage.self, from: data)
+        #expect(decoded == page)
+    }
+
+    @Test func expandsWaits() {
+        let items = MacroPlan.expand([.combo(KeyCombo(.command, .c)), .delay(milliseconds: 50), .system(.paste)], platform: .windows)
+        #expect(items.count == 3)
+        #expect(items[1] == .wait(milliseconds: 50))
+        #expect(items[2] == .events(KeyCombo(.control, .v).events))
+    }
+}

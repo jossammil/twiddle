@@ -1,0 +1,81 @@
+# Twiddle
+
+Turn your iPhone into a **trackpad, keyboard, media remote and macropad** for your Mac, PC, iPad, Linux box or Android device, over plain Bluetooth. **Nothing to install on the computer.** It pairs like any Bluetooth keyboard and mouse.
+
+<p align="center"><img src="Twiddle/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="128" alt="Twiddle icon"></p>
+
+## Features
+
+- **Multitouch trackpad.** Tap to click, tap-then-drag, two-finger scroll with momentum, two-finger tap for right click, pinch to zoom, and three-finger swipes for spaces, Mission Control and app windows.
+- **Click buttons and a scroll strip** under the trackpad.
+- **Sticky modifiers ⇧ ⌃ ⌥ ⌘.** Tap once for the next key, twice to lock.
+- **Aa:** type with the iPhone keyboard, including dictation. You can also type the phone's clipboard into the computer, or compose longer text first.
+- **Fn:** Esc, F1–F12, navigation keys, brightness, Mission Control, Spotlight, dictation, Do Not Disturb and sleep.
+- **Media:** play/pause, next and previous track, volume and brightness.
+- **Macropad (#):** pages of buttons for shortcuts, text, pauses, media keys and clicks. Each button can run a sequence of these. Edit, export and import them as JSON.
+- **App launcher:** tiles that open apps through Spotlight or Start, plus an app switcher (⌘Tab).
+- **Air mouse:** hold the pad and point by turning the phone.
+- **Per-OS shortcuts:** pick macOS, Windows, Linux or iPadOS, and gestures and macros use the right keys.
+
+## How it works
+
+The iPhone acts as a standard **Bluetooth LE HID-over-GATT** keyboard and mouse, using only public CoreBluetooth APIs. iOS rejects the 16-bit form of the reserved HID service UUID (`1812`) but accepts the same UUID written out in full on the Bluetooth base UUID. Twiddle builds the HID service with those full-length UUIDs, then advertises the short form. The computer's built-in Bluetooth HID driver does the rest.
+
+| Piece | Where |
+|---|---|
+| HID report descriptor, report encoding, US key map, gestures, macros | `Packages/HIDKit` (pure Swift, unit-tested) |
+| Bluetooth HID peripheral | `Twiddle/Transport/BLEHIDTransport.swift` |
+| UI (SwiftUI + a UIKit multitouch view) | `Twiddle/UI` |
+
+The report descriptor covers a keyboard with LEDs, a 5-button mouse with 16-bit motion plus a wheel and horizontal pan, consumer (media) keys, and system sleep. **Hosts cache it.** After an update that changes `ReportDescriptor.version`, forget the device on the computer and pair it again.
+
+## Install
+
+Grab `Twiddle.ipa` from [Releases](../../releases). The [`nightly`](../../releases/tag/nightly) release always has the latest build from `main`.
+
+- **LiveContainer:** open the `.ipa` link on the iPhone, then use Share → LiveContainer. Twiddle sends input **only while it's on screen** because LiveContainer doesn't allow background Bluetooth. Twiddle keeps the screen awake while connected.
+- **SideStore / AltStore:** add the source `https://github.com/jossammil/twiddle/releases/latest/download/apps.json`, or install the `.ipa` directly. Installed this way, Bluetooth also works in the background.
+- **Xcode:** see *Build* below.
+
+## Pair
+
+1. Open Twiddle on the iPhone.
+2. On the computer, open Bluetooth settings and connect to **Twiddle**. It may appear under your iPhone's name.
+3. Accept the pairing prompt on the iPhone.
+
+On a Mac, the Keyboard Setup Assistant may appear the first time. Finish it, picking ANSI, or close it.
+
+**Trouble?** Forget the device on both the computer and the iPhone (Settings → Bluetooth), then pair again.
+
+## Build
+
+Requirements: Xcode 26 or later, and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+
+```bash
+xcodegen generate
+open Twiddle.xcodeproj
+```
+
+To run the HID logic tests:
+
+```bash
+swift test --package-path Packages/HIDKit
+```
+
+To build an unsigned `.ipa` into `dist/`:
+
+```bash
+scripts/package-ipa.sh
+```
+
+The iOS Simulator has no Bluetooth. There, Twiddle uses a log-only transport that shows the last HID report on the trackpad, so you can still try the interface.
+
+## Roadmap
+
+- **Wi-Fi mode:** control a Mac or Linux desktop through its built-in **Screen Sharing (VNC)**, again with nothing installed. Turn on Screen Sharing once on the computer. This also works over a USB cable using Personal Hotspot.
+- **USB dongle:** optional ESP32-S3 firmware that relays the phone's Bluetooth HID to a real USB keyboard and mouse, for BIOS screens and machines without Bluetooth.
+- More keyboard layouts besides US ANSI.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

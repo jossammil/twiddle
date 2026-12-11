@@ -1,0 +1,173 @@
+import HIDKit
+import SwiftUI
+import UIKit
+
+/// "Aa": brings up the iPhone keyboard and types everything into the computer.
+struct KeyboardPanel: View {
+    @Environment(InputHub.self) private var hub
+    @State private var focused = true
+    @State private var showComposer = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Button { hub.tap(.escape) } label: { Text("esc") }
+                    .buttonStyle(KeyButtonStyle(height: 40))
+                Button { hub.tap(.tab) } label: { Image(systemName: "arrow.right.to.line") }
+                    .buttonStyle(KeyButtonStyle(height: 40))
+                ForEach([KeyUsage.leftArrow, .upArrow, .downArrow, .rightArrow], id: \.self) { key in
+                    HoldKey(height: 40, onDown: { hub.keyDown(key) }, onUp: { hub.keyUp(key) }) {
+                        Text(KeyMap.label(for: key))
+                    }
+                }
+                Button { hub.tap(.deleteForward) } label: { Image(systemName: "delete.right") }
+                    .buttonStyle(KeyButtonStyle(height: 40))
+            }
+            HStack(spacing: 6) {
+                Button {
+                    if let text = UIPasteboard.general.string {
+                        hub.type(text)
+                    } else {
+                        hub.notice("The iPhone clipboard has no text")
+                    }
+                } label: {
+                    Label("Type clipboard", systemImage: "doc.on.clipboard")
+                }
+                .buttonStyle(KeyButtonStyle(height: 40, font: .system(size: 14, weight: .medium, design: .rounded)))
+
+                Button { showComposer = true } label: {
+                    Label("Compose…", systemImage: "square.and.pencil")
+                }
+                .buttonStyle(KeyButtonStyle(height: 40, font: .system(size: 14, weight: .medium, design: .rounded)))
+
+                Button { focused.toggle() } label: {
+                    Image(systemName: focused ? "keyboard.chevron.compact.down" : "keyboard")
+                }
+                .buttonStyle(KeyButtonStyle(height: 40))
+                .frame(width: 56)
+            }
+            KeyCaptureField(isFocused: $focused,
+                            onText: { hub.type($0) },
+                            onBackspace: { hub.tap(.backspace) },
+                            onReturn: { hub.tap(.returnKey) })
+                .frame(width: 1, height: 1)
+                .opacity(0.01)
+        }
+        .sheet(isPresented: $showComposer) {
+            ComposeSheet { text in hub.type(text) }
+                .presentationDetents([.medium])
+        }
+        .onAppear { focused = true }
+    }
+}
+
+/// An invisible text field: whatever the iPhone keyboard (or dictation) types is
+/// forwarded as key presses, and the field itself stays empty.
+struct KeyCaptureField: UIViewRepresentable {
+    @Binding var isFocused: Bool
+    var onText: (String) -> Void
+    var onBackspace: () -> Void
+    var onReturn: () -> Void
+
+    func makeUIView(context: Context) -> CaptureTextField {
+        let field = CaptureTextField()
+        field.delegate = context.coordinator
+        field.autocorrectionType = .no
+        field.autocapitalizationType = .none
+        field.spellCheckingType = .no
+        field.smartQuotesType = .no
+        field.smartDashesType = .no
+        field.smartInsertDeleteType = .no
+        field.inlinePredictionType = .no
+        field.keyboardAppearance = .dark
+        field.returnKeyType = .default
+        field.tintColor = .clear
+        return field
+    }
+
+    func updateUIView(_ field: CaptureTextField, context: Context) {
+        context.coordinator.parent = self
+        field.onBackspace = onBackspace
+        DispatchQueue.main.async {
+            if isFocused, !field.isFirstResponder { field.becomeFirstResponder() }
+            if !isFocused, field.isFirstResponder { field.resignFirstResponder() }
+        }
+    }
+
+    static func dismantleUIView(_ field: CaptureTextField, coordinator: Coordinator) {
+        field.resignFirstResponder()
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: KeyCaptureField
+
+        init(parent: KeyCaptureField) { self.parent = parent }
+
+        func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange,
+                       replacementString string: String) -> Bool {
+            if range.length > 0 {
+                for _ in 0..<range.length { parent.onBackspace() }
+            }
+            if !string.isEmpty {
+                if string == "\n" { parent.onReturn() } else { parent.onText(string) }
+            }
+            return false
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            parent.onReturn()
+            return false
+        }
+
+        func textFieldDidEndEditing(_ textField: UITextField) {
+            if parent.isFocused { parent.isFocused = false }
+        }
+
+        func textFieldDidBeginEditing(_ textField: UITextField) {
+            if !parent.isFocused { parent.isFocused = true }
+        }
+    }
+}
+
+final class CaptureTextField: UITextField {
+    var onBackspace: (() -> Void)?
+
+    /// The field is always empty, so UIKit's own delete does nothing; send it ourselves.
+    override func deleteBackward() {
+        onBackspace?()
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool { false }
+}
+
+/// Write longer text on the phone, then send it all at once.
+struct ComposeSheet: View {
+    var send: (String) -> Void
+    @State private var text = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            TextEditor(text: $text)
+                .font(.body)
+                .padding(8)
+                .scrollContentBackground(.hidden)
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                .padding()
+                .navigationTitle("Compose")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Type it") {
+                            send(text)
+                            dismiss()
+                        }
+                        .disabled(text.isEmpty)
+                    }
+                }
+        }
+    }
+}

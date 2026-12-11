@@ -1,0 +1,66 @@
+name: Twiddle
+options:
+  bundleIdPrefix: io.github.jossammil
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+
+packages:
+  HIDKit:
+    path: Packages/HIDKit
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+
+targets:
+  Twiddle:
+    type: application
+    platform: iOS
+    sources:
+      - path: Twiddle
+    dependencies:
+      - package: HIDKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.jossammil.twiddle
+        PRODUCT_NAME: Twiddle
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_PREVIEWS: YES
+    info:
+      path: Twiddle/Info.plist
+      properties:
+        CFBundleDisplayName: Twiddle
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIUserInterfaceStyle: Dark
+        UIBackgroundModes:
+          - bluetooth-peripheral
+        NSBluetoothAlwaysUsageDescription: Twiddle uses Bluetooth to act as a keyboard and mouse for your computer.
+        NSMotionUsageDescription: Twiddle uses motion sensors for the air mouse.
+        NSLocalNetworkUsageDescription: Twiddle connects to your computer's Screen Sharing over the local network.
+        NSBonjourServices:
+          - _rfb._tcp
