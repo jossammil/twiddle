@@ -10,6 +10,8 @@ final class InputHub {
 
     let settings: AppSettings
     let bluetooth: BLEHIDTransport
+    /// Connects from the phone to computers that won't pair from their side.
+    let connector = HostConnector()
     let simulated: SimulatedTransport?
 
     /// Modifiers applied to the next key or click only.
@@ -41,6 +43,7 @@ final class InputHub {
 
     func start() {
         transport.start()
+        if simulated == nil { connector.start() }
     }
 
     // MARK: Raw

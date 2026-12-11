@@ -55,6 +55,13 @@ Choose **Nightly** to get every change from `main`, or **Releases only** for tag
 
 On a Mac, the Keyboard Setup Assistant may appear the first time. Finish it, picking ANSI, or close it.
 
+**Same Apple ID on the computer and the iPhone?** The computer already knows your iPhone through iCloud, so its Bluetooth list hides Twiddle. Connect from the phone instead:
+
+1. Keep the computer awake with its Bluetooth settings open.
+2. In Twiddle, open Settings → **Connect from iPhone** and tap the computer.
+
+The computer accepts the link with the keys iCloud already shared and starts using Twiddle's keyboard and mouse. After that, Twiddle reconnects to it whenever the app is open.
+
 **Trouble?** Forget the device on both the computer and the iPhone (Settings → Bluetooth), then pair again.
 
 ## Build

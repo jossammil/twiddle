@@ -34,11 +34,16 @@ struct SettingsView: View {
                             .autocorrectionDisabled()
                             .onSubmit { hub.bluetooth.advertisedName = settings.advertisedName }
                     }
+                    NavigationLink {
+                        ConnectView()
+                    } label: {
+                        Label("Connect from iPhone", systemImage: "laptopcomputer.and.iphone")
+                    }
                     Button("How to pair", systemImage: "questionmark.circle") { showPairingHelp = true }
                 } header: {
                     Text("Connection")
                 } footer: {
-                    Text("Twiddle shows up as a Bluetooth keyboard and mouse. Pair it from the computer's own Bluetooth settings — nothing to install.")
+                    Text("Twiddle shows up as a Bluetooth keyboard and mouse. Pair it from the computer's own Bluetooth settings — nothing to install. If the computer uses the same Apple ID as this iPhone, it won't list Twiddle: use Connect from iPhone instead.")
                 }
 
                 Section("Computer") {
@@ -217,6 +222,7 @@ struct PairingHelp: View {
             List {
                 Section("Mac") {
                     Text("Keep Twiddle open. On the Mac open System Settings → Bluetooth, find “Twiddle” (or your iPhone's name) under Nearby Devices and click Connect. Accept the pairing request on the iPhone.")
+                    Text("Mac signed in to your Apple ID? It already knows this iPhone, so it won't list Twiddle. In Twiddle go to Settings → Connect from iPhone, keep the Mac's Bluetooth settings open, and tap the Mac.")
                     Text("If the Keyboard Setup Assistant appears, follow it or close it — choose ANSI if asked.")
                 }
                 Section("Windows") {
