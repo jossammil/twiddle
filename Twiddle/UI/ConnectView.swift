@@ -30,10 +30,11 @@ struct ConnectView: View {
                                 Button("Forget", systemImage: "trash", role: .destructive) { connector.forget(host.id) }
                             }
                     }
+                    Toggle("Let the computer take over", isOn: Bindable(connector).handOff)
                 } header: {
                     Text("Your computers")
                 } footer: {
-                    Text("Twiddle reconnects to these by itself whenever it's open and they're in range. Swipe left to forget one.")
+                    Text("Twiddle reconnects to these whenever it's open and they're in range. Letting the computer take over gives a steadier pointer: after connecting, the iPhone lets go and the computer reconnects by itself. Swipe left to forget a computer.")
                 }
             }
 
@@ -78,9 +79,11 @@ struct ConnectView: View {
     private func detail(for id: UUID) -> String {
         switch connector.links[id] {
         case .connecting: "Waiting for it to accept…"
-        case .linked: hub.status.isConnected ? "Connected" : "Linked — waiting for the computer to start Twiddle's keyboard and mouse"
+        case .linked: hub.status.isConnected ? "Connected from iPhone" : "Linked — waiting for the computer to start Twiddle's keyboard and mouse"
+        case .handingOff: "Handing over to the computer…"
+        case .handedOff: "Connected — the computer took over"
         case let .failed(why): why
-        case nil: "Not connected"
+        case nil: hub.status.isConnected ? "Connected" : "Not connected"
         }
     }
 }

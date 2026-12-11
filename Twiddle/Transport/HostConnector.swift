@@ -10,6 +10,12 @@ import UIKit
 /// from its Bluetooth list. Connecting from the phone instead opens a link the
 /// computer accepts with the shared keys; the computer then finds Twiddle's
 /// keyboard and mouse on that link and starts using them.
+///
+/// A link the phone opens runs on iOS's own timing (about every 30 ms, with
+/// occasional long pauses), while one the computer opens is steadier. So once
+/// the computer has picked up the keyboard and mouse, the phone lets go and
+/// the computer reconnects by itself, now that it knows Twiddle. If it doesn't
+/// within a few seconds, the phone connects again and keeps the link.
 @Observable
 final class HostConnector: NSObject {
     struct Nearby: Identifiable, Equatable {
@@ -27,6 +33,10 @@ final class HostConnector: NSObject {
 
     enum LinkState: Equatable {
         case connecting, linked
+        /// The phone let go and is waiting for the computer to reconnect.
+        case handingOff
+        /// The computer reconnected by itself.
+        case handedOff
         case failed(String)
     }
 
@@ -38,11 +48,24 @@ final class HostConnector: NSObject {
         didSet { persist() }
     }
     private(set) var links: [UUID: LinkState] = [:]
+    /// Computers currently using the keyboard and mouse (from the HID side).
+    private(set) var hosts = 0
+    /// Let the computer take over a link the phone opened.
+    var handOff: Bool {
+        didSet { UserDefaults.standard.set(handOff, forKey: Self.handOffKey) }
+    }
 
     @ObservationIgnored private var central: CBCentralManager?
     @ObservationIgnored private var peripherals: [UUID: CBPeripheral] = [:]
     @ObservationIgnored private var wantsScan = false
     @ObservationIgnored private var pruneTimer: Timer?
+    /// Computers that didn't reconnect by themselves this session; the phone keeps their link.
+    @ObservationIgnored private var handOffFailed: Set<UUID> = []
+    @ObservationIgnored private var handOffWork: [UUID: DispatchWorkItem] = [:]
+    @ObservationIgnored private var fallbackWork: DispatchWorkItem?
+    private static let handOffKey = "connector.handOff"
+    /// How long a computer gets to reconnect by itself before the phone connects.
+    private static let reconnectGrace = 6.0
     private static let savedKey = "connector.savedHosts"
     private static let appleCompanyID: UInt16 = 0x004C
 
@@ -55,6 +78,7 @@ final class HostConnector: NSObject {
     ]
 
     override init() {
+        handOff = UserDefaults.standard.object(forKey: Self.handOffKey) as? Bool ?? true
         super.init()
         if let data = UserDefaults.standard.data(forKey: Self.savedKey),
            let list = try? JSONDecoder().decode([Saved].self, from: data) {
@@ -97,8 +121,28 @@ final class HostConnector: NSObject {
 
     func forget(_ id: UUID) {
         saved.removeAll { $0.id == id }
-        if let peripheral = peripherals[id] { central?.cancelPeripheralConnection(peripheral) }
+        handOffWork.removeValue(forKey: id)?.cancel()
         links[id] = nil
+        if let peripheral = peripherals[id] { central?.cancelPeripheralConnection(peripheral) }
+    }
+
+    /// The HID side reports how many computers are using the keyboard and mouse.
+    func hostsChanged(_ count: Int) {
+        hosts = count
+        if count > 0 {
+            fallbackWork?.cancel()
+            for (id, state) in links {
+                switch state {
+                case .handingOff: links[id] = .handedOff
+                case .linked: scheduleHandOff(id)
+                default: break
+                }
+            }
+        } else {
+            for (id, state) in links where state == .handedOff { links[id] = nil }
+            // A hand-off in progress checks for itself.
+            if !links.values.contains(.handingOff) { scheduleFallback(after: Self.reconnectGrace) }
+        }
     }
 
     /// Computers to list: saved ones first, then what's nearby.
@@ -109,6 +153,49 @@ final class HostConnector: NSObject {
     }
 
     // MARK: Private
+
+    private func scheduleHandOff(_ id: UUID) {
+        guard handOff, !handOffFailed.contains(id), handOffWork[id] == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.performHandOff(id) }
+        }
+        handOffWork[id] = work
+        // Let the computer finish setting up the keyboard and mouse first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    private func performHandOff(_ id: UUID) {
+        handOffWork[id] = nil
+        guard links[id] == .linked, hosts > 0, let peripheral = peripherals[id] else { return }
+        links[id] = .handingOff
+        central?.cancelPeripheralConnection(peripheral)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.reconnectGrace) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.links[id] == .handingOff || self.links[id] == .handedOff else { return }
+                if self.hosts > 0 {
+                    // Back, or the link never dropped because the computer was using it too.
+                    self.links[id] = .handedOff
+                } else {
+                    self.handOffFailed.insert(id)
+                    self.connect(id)
+                }
+            }
+        }
+    }
+
+    /// Connects from the phone to saved computers that haven't come back by themselves.
+    private func scheduleFallback(after delay: Double) {
+        fallbackWork?.cancel()
+        guard !saved.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.hosts == 0 else { return }
+                self.reconnectSaved()
+            }
+        }
+        fallbackWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
 
     private func connect(_ id: UUID) {
         guard let central, central.state == .poweredOn else { return }
@@ -155,7 +242,9 @@ final class HostConnector: NSObject {
     }
 
     private func reconnectSaved() {
-        for host in saved { connect(host.id) }
+        for host in saved where links[host.id] == nil || links[host.id] == .failed("Not found nearby") {
+            connect(host.id)
+        }
     }
 
     private func persist() {
@@ -169,7 +258,8 @@ extension HostConnector: @preconcurrency CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         bluetoothOn = central.state == .poweredOn
         if central.state == .poweredOn {
-            reconnectSaved()
+            // Computers that know Twiddle reconnect by themselves; give them a moment first.
+            if handOff { scheduleFallback(after: Self.reconnectGrace) } else { reconnectSaved() }
             beginScanIfReady()
         } else {
             isScanning = false
@@ -200,7 +290,12 @@ extension HostConnector: @preconcurrency CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral,
                         error: Error?) {
-        if isSaved(peripheral.identifier) {
+        let id = peripheral.identifier
+        handOffWork.removeValue(forKey: id)?.cancel()
+        if links[id] == .handingOff || links[id] == .handedOff {
+            return // Expected: the computer takes it from here.
+        }
+        if isSaved(id) {
             // Wait for it to come back.
             links[peripheral.identifier] = .connecting
             central.connect(peripheral, options: nil)

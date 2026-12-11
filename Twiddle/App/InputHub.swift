@@ -32,6 +32,8 @@ final class InputHub {
         #else
         simulated = nil
         #endif
+        let connector = connector
+        bluetooth.onHostsChanged = { connector.hostsChanged($0) }
     }
 
     var transport: InputTransport {

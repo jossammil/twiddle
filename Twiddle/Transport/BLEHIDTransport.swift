@@ -61,7 +61,11 @@ final class BLEHIDTransport: NSObject, InputTransport {
     private(set) var status: TransportStatus = .off
     /// Keyboard LED state reported by the host (bit 1 = Caps Lock).
     private(set) var ledState: UInt8 = 0
-    private(set) var connectedHosts = 0
+    private(set) var connectedHosts = 0 {
+        didSet { if oldValue != connectedHosts { onHostsChanged?(connectedHosts) } }
+    }
+    /// Called when the number of computers using the keyboard/mouse changes.
+    @ObservationIgnored var onHostsChanged: ((Int) -> Void)?
 
     var advertisedName: String {
         didSet { if oldValue != advertisedName { restartAdvertising() } }
