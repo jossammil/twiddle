@@ -19,6 +19,8 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 30 # recent commits become the in-app "what's new" list
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -33,6 +35,9 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           sed -i '' "s/MARKETING_VERSION: \".*\"/MARKETING_VERSION: \"${VERSION}\"/" project.yml
           sed -i '' "s/CURRENT_PROJECT_VERSION: \".*\"/CURRENT_PROJECT_VERSION: \"${GITHUB_RUN_NUMBER}\"/" project.yml
+          sed -i '' "s/TWIDDLE_COMMIT: \".*\"/TWIDDLE_COMMIT: \"${GITHUB_SHA}\"/" project.yml
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then CHANNEL=stable; else CHANNEL=nightly; fi
+          sed -i '' "s/TWIDDLE_CHANNEL: \".*\"/TWIDDLE_CHANNEL: \"${CHANNEL}\"/" project.yml
           scripts/package-ipa.sh dist
 
       - uses: actions/upload-artifact@v7
@@ -47,8 +52,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          python3 scripts/make-build-info.py \
+            --repo "$GITHUB_REPOSITORY" --channel nightly --version "$VERSION" \
+            --build "$GITHUB_RUN_NUMBER" --commit "$GITHUB_SHA" \
+            --ipa-url "https://github.com/$GITHUB_REPOSITORY/releases/download/nightly/Twiddle.ipa" \
+            --out dist/build.json
           gh release delete nightly --yes --cleanup-tag 2>/dev/null || true
-          gh release create nightly dist/Twiddle.ipa \
+          gh release create nightly dist/Twiddle.ipa dist/build.json \
             --prerelease --target "$GITHUB_SHA" \
             --title "Nightly build" \
             --notes "Latest build from main ($GITHUB_SHA). Unsigned — install with LiveContainer, SideStore or AltStore."
@@ -61,5 +71,10 @@ jobs:
           python3 scripts/make-source.py \
             --repo "$GITHUB_REPOSITORY" --version "$VERSION" --ipa dist/Twiddle.ipa \
             --out dist/apps.json
-          gh release create "$GITHUB_REF_NAME" dist/Twiddle.ipa dist/apps.json \
+          python3 scripts/make-build-info.py \
+            --repo "$GITHUB_REPOSITORY" --channel stable --version "$VERSION" \
+            --build "$GITHUB_RUN_NUMBER" --commit "$GITHUB_SHA" \
+            --ipa-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/Twiddle.ipa" \
+            --out dist/build.json
+          gh release create "$GITHUB_REF_NAME" dist/Twiddle.ipa dist/apps.json dist/build.json \
             --title "Twiddle $VERSION" --generate-notes

@@ -33,6 +33,7 @@ enum PointerMode: String {
 
 struct RootView: View {
     @Environment(InputHub.self) private var hub
+    @Environment(Updater.self) private var updater
     @Environment(\.scenePhase) private var scenePhase
     @SceneStorage("panel") private var panel: Panel = .function
     @SceneStorage("drawerOpen") private var drawerOpen = true
@@ -57,6 +58,15 @@ struct RootView: View {
         .sheet(isPresented: $showSettings) { SettingsView() }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { hub.releaseAll() }
+            if phase == .active, hub.settings.autoCheckUpdates {
+                updater.check(channel: hub.settings.updateChannel)
+            }
+        }
+        .onChange(of: updater.state) { _, state in
+            if case let .available(info) = state, !showSettings {
+                hub.notice(info.version == "0.0.0" ? "Nightly build \(info.build) is ready — see Settings"
+                                                    : "Twiddle \(info.version) is ready — see Settings")
+            }
         }
         .onChange(of: hub.status.isConnected, initial: true) { _, _ in updateIdleTimer() }
         .onChange(of: hub.settings.keepAwake) { _, _ in updateIdleTimer() }
@@ -159,13 +169,19 @@ struct RootView: View {
 
 struct TopBar: View {
     @Environment(InputHub.self) private var hub
+    @Environment(Updater.self) private var updater
     @Binding var pointerMode: PointerMode
     @Binding var drawerOpen: Bool
     @Binding var showSettings: Bool
 
     var body: some View {
         HStack(spacing: 4) {
-            iconButton("gearshape.fill", label: "Settings") { showSettings = true }
+            iconButton("gearshape.fill", label: updateReady ? "Settings, update available" : "Settings") { showSettings = true }
+                .overlay(alignment: .topTrailing) {
+                    if updateReady {
+                        Circle().fill(Theme.accent).frame(width: 9, height: 9).offset(x: -6, y: 6)
+                    }
+                }
             Spacer(minLength: 0)
             Button { showSettings = true } label: {
                 HStack(spacing: 7) {
@@ -196,6 +212,10 @@ struct TopBar: View {
             }
         }
         .frame(height: 40)
+    }
+
+    private var updateReady: Bool {
+        if case .available = updater.state { true } else { false }
     }
 
     private func iconButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {

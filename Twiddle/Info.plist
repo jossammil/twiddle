@@ -24,6 +24,14 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>sidestore</string>
+		<string>altstore</string>
+		<string>livecontainer</string>
+		<string>livecontainer2</string>
+		<string>livecontainer3</string>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
@@ -36,6 +44,10 @@
 	<string>Twiddle connects to your computer's Screen Sharing over the local network.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Twiddle uses motion sensors for the air mouse.</string>
+	<key>TwiddleChannel</key>
+	<string>$(TWIDDLE_CHANNEL)</string>
+	<key>TwiddleCommit</key>
+	<string>$(TWIDDLE_COMMIT)</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

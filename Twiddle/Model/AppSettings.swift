@@ -67,6 +67,8 @@ final class AppSettings {
     var orientation: OrientationLock { didSet { save(orientation.rawValue, "orientation") } }
     /// The landscape side the orientation button goes to.
     var lastLandscape: OrientationLock { didSet { save(lastLandscape.rawValue, "lastLandscape") } }
+    var updateChannel: UpdateChannel { didSet { save(updateChannel.rawValue, "updateChannel") } }
+    var autoCheckUpdates: Bool { didSet { save(autoCheckUpdates, "autoCheckUpdates") } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -88,6 +90,9 @@ final class AppSettings {
         motionRate = defaults.object(forKey: "motionRate") as? Double ?? 66
         orientation = OrientationLock(rawValue: defaults.string(forKey: "orientation") ?? "") ?? .portrait
         lastLandscape = OrientationLock(rawValue: defaults.string(forKey: "lastLandscape") ?? "") ?? .landscapeCameraLeft
+        updateChannel = UpdateChannel(rawValue: defaults.string(forKey: "updateChannel") ?? "")
+            ?? Updater.builtChannel ?? .nightly
+        autoCheckUpdates = defaults.object(forKey: "autoCheckUpdates") as? Bool ?? true
     }
 
     var gestureSettings: GestureSettings {

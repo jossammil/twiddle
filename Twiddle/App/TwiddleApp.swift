@@ -6,6 +6,7 @@ struct TwiddleApp: App {
     @State private var settings: AppSettings
     @State private var hub: InputHub
     @State private var library = Library()
+    @State private var updater = Updater()
 
     init() {
         let settings = AppSettings()
@@ -19,7 +20,11 @@ struct TwiddleApp: App {
             RootView()
                 .environment(hub)
                 .environment(library)
-                .onAppear { hub.start() }
+                .environment(updater)
+                .onAppear {
+                    hub.start()
+                    if settings.autoCheckUpdates { updater.check(channel: settings.updateChannel) }
+                }
         }
     }
 }

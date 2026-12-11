@@ -96,6 +96,8 @@ struct SettingsView: View {
                     Button("Restore Defaults", systemImage: "arrow.counterclockwise", role: .destructive) { confirmReset = true }
                 }
 
+                UpdateSection()
+
                 Section("About") {
                     LabeledContent("Version", value: Bundle.main.versionString)
                     LabeledContent("HID layout", value: "v\(ReportDescriptor.version)")
