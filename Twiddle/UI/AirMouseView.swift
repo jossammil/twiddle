@@ -86,13 +86,21 @@ final class AirMotion {
         travel = 0
         manager.deviceMotionUpdateInterval = 1.0 / 100.0
         let gain = 22.0 * speed
+        // Tilting up/down turns around the screen's horizontal axis, which is a
+        // different phone axis in landscape.
+        let orientation = OrientationController.current
         manager.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
             guard let data else { return }
             let r = data.rotationRate
             let g = data.gravity
-            // Yaw: rotation around the gravity axis. Pitch: rotation around the phone's x axis.
+            // Yaw: rotation around the gravity axis. Pitch: rotation around the screen's x axis.
             let yaw = r.x * g.x + r.y * g.y + r.z * g.z
-            let pitch = r.x
+            let pitch: Double = switch orientation {
+            case .landscapeRight: -r.y // camera on the left: screen right is the phone's -y
+            case .landscapeLeft: r.y
+            case .portraitUpsideDown: -r.x
+            default: r.x
+            }
             // Ignore sensor noise when held still.
             let dx = abs(yaw) < 0.02 ? 0 : yaw * gain
             let dy = abs(pitch) < 0.02 ? 0 : -pitch * gain

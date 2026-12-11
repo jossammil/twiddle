@@ -43,7 +43,8 @@ public struct GestureMapper: Sendable {
     static let tapMaxTravel = 9.0
     static let dragWindow = 0.28
     static let swipeThreshold = 55.0
-    static let pinchStep = 45.0
+    static let pinchStep = 40.0
+    static let decideDistance = 12.0
 
     private enum TwoFingerMode { case undecided, scroll, pinch }
 
@@ -63,6 +64,9 @@ public struct GestureMapper: Sendable {
     private var scrollVelocity: (x: Double, y: Double) = (0, 0)
     private var inertia: (x: Double, y: Double)?
     private var lastTick: Double = 0
+    /// Smoothed finger speed (points per second) for acceleration, so per-frame
+    /// noise in touch samples doesn't make the gain jump around.
+    private var smoothedSpeed = 0.0
 
     public init(settings: GestureSettings = GestureSettings()) {
         self.settings = settings
@@ -109,6 +113,7 @@ public struct GestureMapper: Sendable {
             pinchSteps = 0
             twoFingerMode = .undecided
             scrollVelocity = (0, 0)
+            smoothedSpeed = 0
             return out
         }
 
@@ -161,11 +166,15 @@ public struct GestureMapper: Sendable {
 
     // MARK: Phases
 
-    private func pointer(dx: Double, dy: Double, dt: Double) -> [InputEvent] {
+    private mutating func pointer(dx: Double, dy: Double, dt: Double) -> [InputEvent] {
         var gain = settings.pointerSpeed
         if settings.acceleration {
+            // Exponential smoothing with a ~45 ms time constant.
             let speed = hypot(dx, dy) / dt // points per second
-            gain *= 0.7 + 1.6 * min(speed / 900.0, 1.6)
+            let alpha = 1 - exp(-dt / 0.045)
+            smoothedSpeed += (speed - smoothedSpeed) * alpha
+            // Gentle curve: the computer adds its own pointer acceleration on top.
+            gain *= 0.8 + 0.8 * min(smoothedSpeed / 1000.0, 1.5)
         }
         return [.move(dx: dx * gain, dy: dy * gain)]
     }
@@ -174,11 +183,12 @@ public struct GestureMapper: Sendable {
                                     dx: Double, dy: Double, dt: Double) -> [InputEvent] {
         let pinchDelta = spread(touches) - phaseStartSpread
         if twoFingerMode == .undecided {
+            // Wait for a clear signal, then compare how much the fingers spread
+            // with how far they moved together. Pinching with one finger held
+            // still moves the midpoint half as far as the spread changes.
             let travel = hypot(c.x - phaseStartCentroid.x, c.y - phaseStartCentroid.y)
-            if settings.pinchToZoom && abs(pinchDelta) > 28 && abs(pinchDelta) > travel * 1.5 {
-                twoFingerMode = .pinch
-            } else if travel > 6 {
-                twoFingerMode = .scroll
+            if max(abs(pinchDelta), travel) > Self.decideDistance {
+                twoFingerMode = settings.pinchToZoom && abs(pinchDelta) > travel * 1.2 ? .pinch : .scroll
             }
         }
         switch twoFingerMode {

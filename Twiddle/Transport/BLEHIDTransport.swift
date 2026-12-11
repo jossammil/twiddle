@@ -50,6 +50,11 @@ final class BLEHIDTransport: NSObject, InputTransport {
         didSet { if oldValue != advertisedName { restartAdvertising() } }
     }
 
+    /// Most pointer/scroll reports per second. Sending faster than the link
+    /// drains piles reports up inside Bluetooth and the cursor trails the
+    /// finger, so motion in between is summed into the next report. 0 = no limit.
+    @ObservationIgnored var motionRate: Double = 66
+
     @ObservationIgnored private var manager: CBPeripheralManager?
     @ObservationIgnored private var builder = ReportBuilder()
     @ObservationIgnored private var pendingServices = 0
@@ -66,6 +71,12 @@ final class BLEHIDTransport: NSObject, InputTransport {
     @ObservationIgnored private var subscriptions: [UUID: Int] = [:]
     @ObservationIgnored private var queue: [HIDReport] = []
     @ObservationIgnored private var batteryObserver: NSObjectProtocol?
+    /// Motion waiting for its slot, already summed.
+    @ObservationIgnored private var pendingMotion: HIDReport?
+    @ObservationIgnored private var lastMotionSent: CFTimeInterval = 0
+    @ObservationIgnored private var motionFlushScheduled = false
+    /// Button byte of the last mouse report queued, to tell motion from clicks.
+    @ObservationIgnored private var lastButtons: UInt8 = 0
 
     init(advertisedName: String) {
         self.advertisedName = advertisedName
@@ -100,6 +111,7 @@ final class BLEHIDTransport: NSObject, InputTransport {
         inputs = [:]
         subscriptions = [:]
         queue = []
+        pendingMotion = nil
         connectedHosts = 0
         status = .off
     }
@@ -107,8 +119,25 @@ final class BLEHIDTransport: NSObject, InputTransport {
     func send(_ events: [InputEvent]) {
         let reports = builder.apply(events)
         guard connectedHosts > 0 else { return }
-        for report in reports { enqueue(report) }
+        for report in reports {
+            if isMotion(report) {
+                if var pending = pendingMotion, ReportCoalescer.merge(report, into: &pending) {
+                    pendingMotion = pending
+                } else {
+                    if let pending = pendingMotion { enqueue(pending) }
+                    pendingMotion = report
+                }
+            } else {
+                // Keep order: motion that came before a click goes out first.
+                if let pending = pendingMotion {
+                    enqueue(pending)
+                    pendingMotion = nil
+                }
+                enqueue(report)
+            }
+        }
         flush()
+        pumpMotion()
     }
 
     /// Releases anything held (used when the app goes to the background).
@@ -204,6 +233,36 @@ final class BLEHIDTransport: NSObject, InputTransport {
 
     // MARK: Sending
 
+    private func isMotion(_ report: HIDReport) -> Bool {
+        report.id == ReportDescriptor.ReportID.mouse && report.payload.first == lastButtons && motionRate > 0
+    }
+
+    /// Sends the pending motion if its slot has come, otherwise schedules it.
+    private func pumpMotion() {
+        guard pendingMotion != nil else { return }
+        let interval = 1 / motionRate
+        let now = CACurrentMediaTime()
+        let due = lastMotionSent + interval
+        if now >= due - 0.0005 && queue.isEmpty {
+            enqueue(pendingMotion!)
+            pendingMotion = nil
+            // Keep a steady cadence, but don't bank time while idle.
+            lastMotionSent = now - due < interval ? max(due, now - interval / 2) : now
+            flush()
+            return
+        }
+        // Either too soon, or Bluetooth is still busy (peripheralManagerIsReady will pump).
+        guard !motionFlushScheduled, queue.isEmpty else { return }
+        motionFlushScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(due - now, 0.001)) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.motionFlushScheduled = false
+                self.pumpMotion()
+            }
+        }
+    }
+
     private func enqueue(_ report: HIDReport) {
         // Everything in the queue is still unsent, so motion can be folded together.
         if var last = queue.last, ReportCoalescer.merge(report, into: &last) {
@@ -214,6 +273,9 @@ final class BLEHIDTransport: NSObject, InputTransport {
             // Badly congested: drop queued motion, keep keys, and resync the buttons.
             queue.removeAll { $0.id == ReportDescriptor.ReportID.mouse }
             queue.append(builder.mouseReport(dx: 0, dy: 0, wheel: 0, pan: 0))
+        }
+        if report.id == ReportDescriptor.ReportID.mouse, let buttons = report.payload.first {
+            lastButtons = buttons
         }
         queue.append(report)
     }
@@ -338,6 +400,8 @@ extension BLEHIDTransport: @preconcurrency CBPeripheralManagerDelegate {
         connectedHosts = subscriptions.count
         if connectedHosts == 0 {
             queue = []
+            pendingMotion = nil
+            lastButtons = 0
             builder = ReportBuilder()
             restartAdvertising()
         }
@@ -346,6 +410,7 @@ extension BLEHIDTransport: @preconcurrency CBPeripheralManagerDelegate {
 
     func peripheralManagerIsReady(toUpdateSubscribers peripheral: CBPeripheralManager) {
         flush()
+        pumpMotion()
     }
 
     func peripheralManager(_ peripheral: CBPeripheralManager, didReceiveRead request: CBATTRequest) {

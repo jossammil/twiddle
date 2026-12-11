@@ -47,11 +47,27 @@ struct SettingsView: View {
                     }
                 }
 
-                Section("Pointer") {
+                Section {
                     LabeledSlider(title: "Tracking speed", value: $settings.pointerSpeed, range: 0.5...4)
                     Toggle("Acceleration", isOn: $settings.acceleration)
                     Toggle("Tap to click", isOn: $settings.tapToClick)
                     LabeledSlider(title: "Air mouse speed", value: $settings.airMouseSpeed, range: 0.3...3)
+                    Picker("Pointer updates", selection: $settings.motionRate) {
+                        Text("50 per second").tag(50.0)
+                        Text("66 per second").tag(66.0)
+                        Text("90 per second").tag(90.0)
+                        Text("No limit").tag(0.0)
+                    }
+                } header: {
+                    Text("Pointer")
+                } footer: {
+                    Text("If the pointer lags behind your finger, use fewer updates. If it looks choppy, try more.")
+                }
+
+                Section("Screen") {
+                    Picker("Orientation", selection: $settings.orientation) {
+                        ForEach(OrientationLock.allCases) { Text($0.title).tag($0) }
+                    }
                 }
 
                 Section {

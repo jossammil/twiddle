@@ -38,39 +38,14 @@ struct RootView: View {
     @SceneStorage("drawerOpen") private var drawerOpen = true
     @SceneStorage("pointerMode") private var pointerMode: PointerMode = .trackpad
     @State private var showSettings = false
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
-        VStack(spacing: 8) {
-            TopBar(pointerMode: $pointerMode, drawerOpen: $drawerOpen, showSettings: $showSettings)
-
-            Group {
-                switch pointerMode {
-                case .trackpad: TrackpadSurface()
-                case .airMouse: AirMouseView()
-                }
-            }
-            .frame(maxHeight: .infinity)
-            .overlay(alignment: .top) { NoticeBanner() }
-
-            ClickBar(height: drawerOpen ? 58 : 76)
-
-            HStack(spacing: 8) {
-                ModifierBar()
-                Spacer(minLength: 4)
-                PanelPicker(panel: $panel, drawerOpen: $drawerOpen)
-            }
-
-            if drawerOpen {
-                Group {
-                    switch panel {
-                    case .keyboard: KeyboardPanel()
-                    case .function: FunctionPanel()
-                    case .media: MediaPanel()
-                    case .macros: MacroPanel().frame(height: 250)
-                    case .apps: LauncherPanel().frame(height: 250)
-                    }
-                }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+        Group {
+            if verticalSizeClass == .compact {
+                landscape
+            } else {
+                portrait
             }
         }
         .padding(.horizontal, 10)
@@ -85,6 +60,96 @@ struct RootView: View {
         }
         .onChange(of: hub.status.isConnected, initial: true) { _, _ in updateIdleTimer() }
         .onChange(of: hub.settings.keepAwake) { _, _ in updateIdleTimer() }
+        .onChange(of: hub.settings.orientation) { _, lock in
+            OrientationController.shared.apply(lock) { hub.notice($0) }
+        }
+    }
+
+    private var portrait: some View {
+        VStack(spacing: 8) {
+            TopBar(pointerMode: $pointerMode, drawerOpen: $drawerOpen, showSettings: $showSettings)
+            pointerSurface
+            ClickBar(height: drawerOpen ? 58 : 76)
+            HStack(spacing: 8) {
+                ModifierBar()
+                Spacer(minLength: 4)
+                PanelPicker(panel: $panel, drawerOpen: $drawerOpen)
+            }
+            if drawerOpen {
+                panelContent(fixedHeight: 250)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+    }
+
+    /// Phone on its side: pointer on the left, keys on the right.
+    private var landscape: some View {
+        VStack(spacing: 6) {
+            TopBar(pointerMode: $pointerMode, drawerOpen: $drawerOpen, showSettings: $showSettings)
+            HStack(alignment: .top, spacing: 10) {
+                VStack(spacing: 8) {
+                    pointerSurface
+                    ClickBar(height: 54)
+                }
+                VStack(spacing: 8) {
+                    HStack {
+                        ModifierBar()
+                        Spacer(minLength: 0)
+                    }
+                    HStack {
+                        PanelPicker(panel: $panel, drawerOpen: $drawerOpen)
+                        Spacer(minLength: 0)
+                    }
+                    if drawerOpen {
+                        panelContent(fixedHeight: nil)
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+                }
+                .frame(width: drawerOpen ? 340 : 190)
+                .frame(maxHeight: .infinity)
+            }
+        }
+    }
+
+    private var pointerSurface: some View {
+        Group {
+            switch pointerMode {
+            case .trackpad: TrackpadSurface()
+            case .airMouse: AirMouseView()
+            }
+        }
+        .frame(maxHeight: .infinity)
+        .overlay(alignment: .top) { NoticeBanner() }
+    }
+
+    /// `fixedHeight` nil: fill the space left over, scrolling if needed.
+    @ViewBuilder
+    private func panelContent(fixedHeight: CGFloat?) -> some View {
+        switch panel {
+        case .macros:
+            MacroPanel().frame(height: fixedHeight).frame(maxHeight: fixedHeight == nil ? .infinity : nil)
+        case .apps:
+            LauncherPanel().frame(height: fixedHeight).frame(maxHeight: fixedHeight == nil ? .infinity : nil)
+        case .keyboard, .function, .media:
+            if fixedHeight == nil {
+                ScrollView { simplePanel }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxHeight: .infinity)
+            } else {
+                simplePanel
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var simplePanel: some View {
+        switch panel {
+        case .keyboard: KeyboardPanel()
+        case .function: FunctionPanel()
+        default: MediaPanel()
+        }
     }
 
     private func updateIdleTimer() {
@@ -99,7 +164,7 @@ struct TopBar: View {
     @Binding var showSettings: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 4) {
             iconButton("gearshape.fill", label: "Settings") { showSettings = true }
             Spacer(minLength: 0)
             Button { showSettings = true } label: {
@@ -124,6 +189,7 @@ struct TopBar: View {
                        label: pointerMode == .trackpad ? "Switch to air mouse" : "Switch to trackpad") {
                 pointerMode = pointerMode == .trackpad ? .airMouse : .trackpad
             }
+            OrientationButton()
             iconButton(drawerOpen ? "keyboard.chevron.compact.down" : "keyboard",
                        label: drawerOpen ? "Hide keys" : "Show keys") {
                 drawerOpen.toggle()
@@ -140,6 +206,37 @@ struct TopBar: View {
                 .frame(width: 38, height: 38)
         }
         .accessibilityLabel(label)
+    }
+}
+
+/// Tap: switch between portrait and landscape. Hold: choose a side or auto-rotate.
+struct OrientationButton: View {
+    @Environment(InputHub.self) private var hub
+
+    var body: some View {
+        let settings = hub.settings
+        Menu {
+            Picker("Screen", selection: Binding(get: { settings.orientation }, set: { choose($0) })) {
+                ForEach(OrientationLock.allCases) { lock in
+                    Label(lock.title, systemImage: lock.symbol).tag(lock)
+                }
+            }
+        } label: {
+            Image(systemName: settings.orientation.symbol)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(Theme.label)
+                .frame(width: 38, height: 38)
+        } primaryAction: {
+            hub.haptic(0.4)
+            choose(settings.orientation.isLandscape ? .portrait : settings.lastLandscape)
+        }
+        .accessibilityLabel("Screen orientation: \(settings.orientation.title)")
+        .accessibilityHint("Tap to switch between portrait and landscape. Hold for more choices.")
+    }
+
+    private func choose(_ lock: OrientationLock) {
+        if lock.isLandscape { hub.settings.lastLandscape = lock }
+        hub.settings.orientation = lock
     }
 }
 

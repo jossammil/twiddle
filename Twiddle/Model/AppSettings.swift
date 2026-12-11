@@ -1,6 +1,47 @@
 import Foundation
 import HIDKit
 import Observation
+import UIKit
+
+/// Which way the screen faces. Locking matters when the phone lies flat on a
+/// desk, where iOS can't tell which way is up.
+enum OrientationLock: String, CaseIterable, Identifiable {
+    case auto, portrait
+    /// Camera on the left (UIKit calls this landscape right: home side on the right).
+    case landscapeCameraLeft
+    /// Camera on the right.
+    case landscapeCameraRight
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .auto: "Rotate automatically"
+        case .portrait: "Portrait"
+        case .landscapeCameraLeft: "Landscape, camera on left"
+        case .landscapeCameraRight: "Landscape, camera on right"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .auto: "arrow.triangle.2.circlepath"
+        case .portrait: "iphone"
+        case .landscapeCameraLeft, .landscapeCameraRight: "iphone.landscape"
+        }
+    }
+
+    var isLandscape: Bool { self == .landscapeCameraLeft || self == .landscapeCameraRight }
+
+    var mask: UIInterfaceOrientationMask {
+        switch self {
+        case .auto: .allButUpsideDown
+        case .portrait: .portrait
+        case .landscapeCameraLeft: .landscapeRight
+        case .landscapeCameraRight: .landscapeLeft
+        }
+    }
+}
 
 /// User preferences, persisted in UserDefaults.
 @Observable
@@ -21,6 +62,11 @@ final class AppSettings {
     var keepAwake: Bool { didSet { save(keepAwake, "keepAwake") } }
     var advertisedName: String { didSet { save(advertisedName, "advertisedName") } }
     var transport: TransportKind { didSet { save(transport.rawValue, "transport") } }
+    /// Most pointer reports per second over Bluetooth; 0 = no limit.
+    var motionRate: Double { didSet { save(motionRate, "motionRate") } }
+    var orientation: OrientationLock { didSet { save(orientation.rawValue, "orientation") } }
+    /// The landscape side the orientation button goes to.
+    var lastLandscape: OrientationLock { didSet { save(lastLandscape.rawValue, "lastLandscape") } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -39,6 +85,9 @@ final class AppSettings {
         keepAwake = defaults.object(forKey: "keepAwake") as? Bool ?? true
         advertisedName = defaults.string(forKey: "advertisedName") ?? "Twiddle"
         transport = TransportKind(rawValue: defaults.string(forKey: "transport") ?? "") ?? .bluetooth
+        motionRate = defaults.object(forKey: "motionRate") as? Double ?? 66
+        orientation = OrientationLock(rawValue: defaults.string(forKey: "orientation") ?? "") ?? .portrait
+        lastLandscape = OrientationLock(rawValue: defaults.string(forKey: "lastLandscape") ?? "") ?? .landscapeCameraLeft
     }
 
     var gestureSettings: GestureSettings {

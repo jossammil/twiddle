@@ -47,6 +47,7 @@ final class InputHub {
 
     func send(_ events: [InputEvent]) {
         guard !events.isEmpty else { return }
+        bluetooth.motionRate = settings.motionRate
         transport.send(events)
     }
 

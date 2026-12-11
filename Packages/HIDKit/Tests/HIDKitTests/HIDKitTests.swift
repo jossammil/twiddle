@@ -170,6 +170,54 @@ import Testing
         #expect(e == InputEvent.click(.left))
     }
 
+    /// Pinch with one finger held still, the way most people pinch on a phone lying flat.
+    @Test func anchoredPinchZooms() {
+        var g = mapper()
+        var events: [InputEvent] = []
+        events += g.update(touches: [TouchPoint(id: 1, x: 100, y: 200), TouchPoint(id: 2, x: 140, y: 200)], time: 0)
+        for i in 1...20 {
+            let x = 140 + Double(i) * 5
+            events += g.update(touches: [TouchPoint(id: 1, x: 100, y: 200), TouchPoint(id: 2, x: x, y: 200 - Double(i))],
+                               time: Double(i) * 0.016)
+        }
+        let zoomIn = SystemAction.zoomIn.combo(for: .mac).events
+        #expect(Array(events.prefix(zoomIn.count)) == zoomIn)
+        #expect(!events.contains { if case .scroll = $0 { true } else { false } })
+    }
+
+    @Test func parallelTwoFingersScroll() {
+        var g = mapper()
+        var events: [InputEvent] = []
+        events += g.update(touches: [TouchPoint(id: 1, x: 100, y: 300), TouchPoint(id: 2, x: 150, y: 300)], time: 0)
+        for i in 1...10 {
+            let y = 300 - Double(i) * 6
+            events += g.update(touches: [TouchPoint(id: 1, x: 100, y: y), TouchPoint(id: 2, x: 151, y: y)],
+                               time: Double(i) * 0.016)
+        }
+        #expect(events.contains { if case .scroll = $0 { true } else { false } })
+        #expect(!events.contains { if case .key = $0 { true } else { false } })
+    }
+
+    /// Uneven touch sample spacing at a steady speed shouldn't make the pointer surge.
+    @Test func accelerationIsSmoothed() {
+        var s = GestureSettings()
+        s.pointerSpeed = 1
+        var g = GestureMapper(settings: s)
+        _ = g.update(touches: [TouchPoint(id: 1, x: 0, y: 0)], time: 0)
+        var gains: [Double] = []
+        var x = 0.0, t = 0.0
+        for i in 0..<60 {
+            let step = i % 2 == 0 ? 2.0 : 6.0 // jittery samples, steady 250 pt/s on average
+            x += step
+            t += 0.016
+            if case let .move(dx, _) = g.update(touches: [TouchPoint(id: 1, x: x, y: 0)], time: t).first {
+                gains.append(dx / step)
+            }
+        }
+        let tail = gains.suffix(20)
+        #expect(tail.max()! - tail.min()! < 0.25)
+    }
+
     @Test func twoFingerTapRightClicks() {
         var g = mapper()
         _ = g.update(touches: [TouchPoint(id: 1, x: 0, y: 0)], time: 0)
