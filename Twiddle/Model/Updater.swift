@@ -109,8 +109,9 @@ final class Updater {
 
     /// Installers that can take the update, best first.
     var installers: [Installer] {
+        // Inside LiveContainer a store would install a second, separate copy.
+        if Self.isInLiveContainer { return [.liveContainer] }
         var list: [Installer] = []
-        if Self.isInLiveContainer { list.append(.liveContainer) }
         if UIApplication.shared.canOpenURL(URL(string: "sidestore://")!) { list.append(.sideStore) }
         if UIApplication.shared.canOpenURL(URL(string: "altstore://")!) { list.append(.altStore) }
         return list
