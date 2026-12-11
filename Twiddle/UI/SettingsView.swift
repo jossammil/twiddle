@@ -53,6 +53,8 @@ struct SettingsView: View {
                     Toggle("Tap to click", isOn: $settings.tapToClick)
                     LabeledSlider(title: "Air mouse speed", value: $settings.airMouseSpeed, range: 0.3...3)
                     Picker("Pointer updates", selection: $settings.motionRate) {
+                        Text("Auto").tag(-1.0)
+                        Text("30 per second").tag(30.0)
                         Text("50 per second").tag(50.0)
                         Text("66 per second").tag(66.0)
                         Text("90 per second").tag(90.0)
@@ -61,7 +63,20 @@ struct SettingsView: View {
                 } header: {
                     Text("Pointer")
                 } footer: {
-                    Text("If the pointer lags behind your finger, use fewer updates. If it looks choppy, try more.")
+                    Text("Auto measures how fast the Bluetooth link is and stays under it. If the pointer lags behind your finger, use fewer updates; if it looks choppy, try more.")
+                }
+
+                Section {
+                    LinkStatsRows(stats: hub.bluetooth.stats)
+                    Toggle("Show on trackpad", isOn: $settings.showLinkStats)
+                    Button("Measure again", systemImage: "gauge.with.dots.needle.50percent") {
+                        hub.bluetooth.measureLink()
+                    }
+                    .disabled(!hub.status.isConnected || hub.bluetooth.stats.measuring)
+                } header: {
+                    Text("Bluetooth link")
+                } footer: {
+                    Text("Measured after connecting. \"Busy\" counts the times iOS couldn't keep up; if it keeps rising, try fewer pointer updates.")
                 }
 
                 Section("Screen") {
@@ -132,6 +147,28 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showPairingHelp) { PairingHelp() }
         }
+    }
+}
+
+struct LinkStatsRows: View {
+    let stats: LinkStats
+
+    var body: some View {
+        LabeledContent("Link speed", value: stats.measuring ? "Measuring…" : stats.capacity.map { "\(Int($0)) reports/s" } ?? "—")
+        LabeledContent("Send buffer", value: stats.buffer.map { stats.bufferIsDeep ? "\($0)+ reports" : "\($0) reports" } ?? "—")
+        LabeledContent("Auto rate", value: "\(Int(stats.targetRate))/s")
+        LabeledContent("Sent last second", value: "\(stats.sentPerSecond)")
+        LabeledContent("Busy", value: "\(stats.busyCount)")
+    }
+}
+
+extension LinkStats {
+    /// One line for the trackpad overlay.
+    var summary: String {
+        if measuring { return "Measuring Bluetooth link…" }
+        let link = capacity.map { "link \(Int($0))/s" } ?? "link ?"
+        let buf = buffer.map { bufferIsDeep ? "buf \($0)+" : "buf \($0)" } ?? "buf ?"
+        return "\(link) · \(buf) · rate \(Int(targetRate))/s · sent \(sentPerSecond)/s · busy \(busyCount)"
     }
 }
 

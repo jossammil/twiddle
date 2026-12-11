@@ -62,8 +62,9 @@ final class AppSettings {
     var keepAwake: Bool { didSet { save(keepAwake, "keepAwake") } }
     var advertisedName: String { didSet { save(advertisedName, "advertisedName") } }
     var transport: TransportKind { didSet { save(transport.rawValue, "transport") } }
-    /// Most pointer reports per second over Bluetooth; 0 = no limit.
-    var motionRate: Double { didSet { save(motionRate, "motionRate") } }
+    /// Most pointer reports per second over Bluetooth; -1 = automatic, 0 = no limit.
+    var motionRate: Double { didSet { save(motionRate, "motionRate2") } }
+    var showLinkStats: Bool { didSet { save(showLinkStats, "showLinkStats") } }
     var orientation: OrientationLock { didSet { save(orientation.rawValue, "orientation") } }
     /// The landscape side the orientation button goes to.
     var lastLandscape: OrientationLock { didSet { save(lastLandscape.rawValue, "lastLandscape") } }
@@ -87,7 +88,9 @@ final class AppSettings {
         keepAwake = defaults.object(forKey: "keepAwake") as? Bool ?? true
         advertisedName = defaults.string(forKey: "advertisedName") ?? "Twiddle"
         transport = TransportKind(rawValue: defaults.string(forKey: "transport") ?? "") ?? .bluetooth
-        motionRate = defaults.object(forKey: "motionRate") as? Double ?? 66
+        // Key renamed when Auto became the default, so earlier fixed choices start over.
+        motionRate = defaults.object(forKey: "motionRate2") as? Double ?? -1
+        showLinkStats = defaults.object(forKey: "showLinkStats") as? Bool ?? false
         orientation = OrientationLock(rawValue: defaults.string(forKey: "orientation") ?? "") ?? .portrait
         lastLandscape = OrientationLock(rawValue: defaults.string(forKey: "lastLandscape") ?? "") ?? .landscapeCameraLeft
         updateChannel = UpdateChannel(rawValue: defaults.string(forKey: "updateChannel") ?? "")

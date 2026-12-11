@@ -34,6 +34,23 @@ enum GATT {
     static let productVersion: UInt16 = 0x0100
 }
 
+/// What the app has learned about the Bluetooth link, for pacing and the stats readout.
+struct LinkStats: Equatable {
+    /// Reports iOS accepted before it reported the link busy (its send buffer).
+    var buffer: Int?
+    /// The buffer took every probe without filling up, so it couldn't be measured.
+    var bufferIsDeep = false
+    /// Reports per second the link delivered while backed up.
+    var capacity: Double?
+    /// Pointer reports per second Auto is aiming for.
+    var targetRate: Double = 45
+    /// Reports sent in the last second.
+    var sentPerSecond = 0
+    /// Times Bluetooth reported busy during normal use.
+    var busyCount = 0
+    var measuring = false
+}
+
 /// Makes the phone a Bluetooth LE HID keyboard + mouse (HID over GATT).
 ///
 /// The computer pairs with it from its own Bluetooth settings; nothing is
@@ -50,10 +67,14 @@ final class BLEHIDTransport: NSObject, InputTransport {
         didSet { if oldValue != advertisedName { restartAdvertising() } }
     }
 
-    /// Most pointer/scroll reports per second. Sending faster than the link
-    /// drains piles reports up inside Bluetooth and the cursor trails the
-    /// finger, so motion in between is summed into the next report. 0 = no limit.
-    @ObservationIgnored var motionRate: Double = 66
+    /// Most pointer/scroll reports per second: -1 = automatic, 0 = no limit.
+    ///
+    /// iOS accepts reports into its own send buffer faster than the link
+    /// delivers them; once that buffer fills, every report waits behind it and
+    /// the cursor trails the finger. So motion is paced below what the link
+    /// carries, and anything in between is summed into the next report.
+    @ObservationIgnored var motionRate: Double = -1
+    private(set) var stats = LinkStats()
 
     @ObservationIgnored private var manager: CBPeripheralManager?
     @ObservationIgnored private var builder = ReportBuilder()
@@ -77,6 +98,19 @@ final class BLEHIDTransport: NSObject, InputTransport {
     @ObservationIgnored private var motionFlushScheduled = false
     /// Button byte of the last mouse report queued, to tell motion from clicks.
     @ObservationIgnored private var lastButtons: UInt8 = 0
+    /// No motion before this time, so a backed-up buffer can empty.
+    @ObservationIgnored private var motionHoldUntil: CFTimeInterval = 0
+
+    private enum Calibration: Equatable {
+        case idle, filling, draining
+        case measuring(start: CFTimeInterval, sent: Int)
+    }
+    @ObservationIgnored private var calibration = Calibration.idle
+    @ObservationIgnored private var calibrationWork: [DispatchWorkItem] = []
+    @ObservationIgnored private var statsTimer: Timer?
+    @ObservationIgnored private var sentCounter = 0
+    @ObservationIgnored private var lastBusy: CFTimeInterval = 0
+    private static let probeLimit = 64
 
     init(advertisedName: String) {
         self.advertisedName = advertisedName
@@ -112,6 +146,7 @@ final class BLEHIDTransport: NSObject, InputTransport {
         subscriptions = [:]
         queue = []
         pendingMotion = nil
+        resetLink()
         connectedHosts = 0
         status = .off
     }
@@ -233,16 +268,23 @@ final class BLEHIDTransport: NSObject, InputTransport {
 
     // MARK: Sending
 
+    /// Pointer reports per second in effect right now; 0 = no limit.
+    private var effectiveRate: Double {
+        motionRate < 0 ? stats.targetRate : motionRate
+    }
+
     private func isMotion(_ report: HIDReport) -> Bool {
-        report.id == ReportDescriptor.ReportID.mouse && report.payload.first == lastButtons && motionRate > 0
+        report.id == ReportDescriptor.ReportID.mouse && report.payload.first == lastButtons
+            && (effectiveRate > 0 || calibration != .idle)
     }
 
     /// Sends the pending motion if its slot has come, otherwise schedules it.
     private func pumpMotion() {
-        guard pendingMotion != nil else { return }
-        let interval = 1 / motionRate
+        guard pendingMotion != nil, calibration == .idle else { return }
+        let rate = effectiveRate
+        let interval = rate > 0 ? 1 / rate : 0
         let now = CACurrentMediaTime()
-        let due = lastMotionSent + interval
+        let due = max(lastMotionSent + interval, motionHoldUntil)
         if now >= due - 0.0005 && queue.isEmpty {
             enqueue(pendingMotion!)
             pendingMotion = nil
@@ -281,7 +323,7 @@ final class BLEHIDTransport: NSObject, InputTransport {
     }
 
     private func flush() {
-        guard let manager else { return }
+        guard let manager, calibration == .idle else { return }
         while let report = queue.first {
             guard let characteristic = inputs[report.id] else {
                 queue.removeFirst()
@@ -289,10 +331,146 @@ final class BLEHIDTransport: NSObject, InputTransport {
             }
             if manager.updateValue(Data(report.payload), for: characteristic, onSubscribedCentrals: nil) {
                 queue.removeFirst()
+                sentCounter += 1
             } else {
+                linkWasBusy()
                 return // resumes in peripheralManagerIsReady(toUpdateSubscribers:)
             }
         }
+    }
+
+    /// iOS's send buffer is full, so everything sent now waits behind it.
+    /// Slow down, and hold motion back until the buffer has emptied.
+    private func linkWasBusy() {
+        let now = CACurrentMediaTime()
+        stats.busyCount += 1
+        if motionRate < 0, now - lastBusy > 0.25 {
+            stats.targetRate = max(15, stats.targetRate * 0.8)
+        }
+        lastBusy = now
+        if let buffer = stats.buffer, let capacity = stats.capacity, capacity > 0 {
+            motionHoldUntil = now + Double(buffer) / capacity
+        } else {
+            motionHoldUntil = now + 0.1
+        }
+    }
+
+    // MARK: Measuring the link
+
+    /// Measures the link after `delays` seconds (each), e.g. once the host has
+    /// settled its connection parameters.
+    func measureLink(after delays: [Double] = [0]) {
+        calibrationWork.forEach { $0.cancel() }
+        calibrationWork = delays.map { delay in
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated { self?.beginCalibration() }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+            return work
+        }
+    }
+
+    private var probe: Data { Data(builder.mouseReport(dx: 0, dy: 0, wheel: 0, pan: 0).payload) }
+
+    /// Fills iOS's send buffer with empty mouse reports (they move nothing) to
+    /// learn its size, then times how fast the link empties it.
+    private func beginCalibration() {
+        guard connectedHosts > 0, calibration == .idle, let manager,
+              let mouse = inputs[ReportDescriptor.ReportID.mouse] else { return }
+        flush()
+        guard queue.isEmpty else {
+            measureLink(after: [0.5])
+            return
+        }
+        stats.measuring = true
+        calibration = .filling
+        var accepted = 0
+        while accepted < Self.probeLimit,
+              manager.updateValue(probe, for: mouse, onSubscribedCentrals: nil) {
+            accepted += 1
+        }
+        stats.buffer = accepted
+        if accepted >= Self.probeLimit {
+            // Never filled: can't time the drain. Pace cautiously.
+            stats.bufferIsDeep = true
+            finishCalibration(capacity: nil, drainTime: Double(accepted) / 30)
+            return
+        }
+        stats.bufferIsDeep = false
+        calibration = .measuring(start: CACurrentMediaTime(), sent: 0)
+        // In case the host goes quiet mid-measurement.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, case let .measuring(start, sent) = self.calibration else { return }
+                self.finishCalibration(capacity: Double(sent) / (CACurrentMediaTime() - start),
+                                       drainTime: 0.2)
+            }
+        }
+    }
+
+    /// Called whenever iOS has room again while measuring.
+    private func continueCalibration() {
+        guard case .measuring(let start, var sent) = calibration, let manager,
+              let mouse = inputs[ReportDescriptor.ReportID.mouse] else { return }
+        while manager.updateValue(probe, for: mouse, onSubscribedCentrals: nil) {
+            sent += 1
+        }
+        let elapsed = CACurrentMediaTime() - start
+        if elapsed >= 0.5 && sent >= 4 {
+            let capacity = Double(sent) / elapsed
+            finishCalibration(capacity: capacity, drainTime: Double(stats.buffer ?? 0) / capacity)
+        } else {
+            calibration = .measuring(start: start, sent: sent)
+        }
+    }
+
+    private func finishCalibration(capacity: Double?, drainTime: Double) {
+        calibration = .draining
+        if let capacity, capacity.isFinite {
+            stats.capacity = capacity
+            // Leave headroom so the buffer stays empty.
+            stats.targetRate = min(max(capacity * 0.7, 15), 120)
+        } else {
+            stats.targetRate = 40
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + min(drainTime, 3) + 0.05) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.calibration = .idle
+                self.stats.measuring = false
+                self.flush()
+                self.pumpMotion()
+            }
+        }
+    }
+
+    private func startStatsTimer() {
+        guard statsTimer == nil else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tickStats() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        statsTimer = timer
+    }
+
+    private func tickStats() {
+        stats.sentPerSecond = sentCounter
+        sentCounter = 0
+        // Creep back up after slowing down, toward the measured headroom.
+        if motionRate < 0, CACurrentMediaTime() - lastBusy > 3 {
+            let ceiling = stats.capacity.map { min(max($0 * 0.7, 15), 120) } ?? 45
+            if stats.targetRate < ceiling { stats.targetRate = min(ceiling, stats.targetRate * 1.08) }
+        }
+    }
+
+    private func resetLink() {
+        calibrationWork.forEach { $0.cancel() }
+        calibrationWork = []
+        calibration = .idle
+        statsTimer?.invalidate()
+        statsTimer = nil
+        motionHoldUntil = 0
+        stats = LinkStats()
     }
 
     private var batteryPercent: UInt8 {
@@ -347,6 +525,7 @@ extension BLEHIDTransport: @preconcurrency CBPeripheralManagerDelegate {
             servicesReady = false
             connectedHosts = 0
             subscriptions = [:]
+            resetLink()
         case .unauthorized:
             status = .unauthorized
         case .unsupported:
@@ -381,6 +560,10 @@ extension BLEHIDTransport: @preconcurrency CBPeripheralManagerDelegate {
         subscriptions[central.identifier, default: 0] += 1
         if isNewHost {
             peripheral.setDesiredConnectionLatency(.low, for: central)
+            startStatsTimer()
+            // Measure once subscriptions settle, and again after the host has
+            // had time to change the connection parameters.
+            measureLink(after: [1.5, 8])
         }
         connectedHosts = subscriptions.count
         if characteristic === battery {
@@ -401,6 +584,7 @@ extension BLEHIDTransport: @preconcurrency CBPeripheralManagerDelegate {
         if connectedHosts == 0 {
             queue = []
             pendingMotion = nil
+            resetLink()
             lastButtons = 0
             builder = ReportBuilder()
             restartAdvertising()
@@ -409,6 +593,10 @@ extension BLEHIDTransport: @preconcurrency CBPeripheralManagerDelegate {
     }
 
     func peripheralManagerIsReady(toUpdateSubscribers peripheral: CBPeripheralManager) {
+        if case .measuring = calibration {
+            continueCalibration()
+            return
+        }
         flush()
         pumpMotion()
     }
