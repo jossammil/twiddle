@@ -34,13 +34,13 @@ struct TrackpadSurface: View {
             }
         }
         .overlay(alignment: .bottomLeading) {
-            if hub.settings.showLinkStats && hub.simulated == nil {
+            if hub.settings.showLinkStats && hub.settings.transport == .bluetooth && hub.simulated == nil {
                 Text(hub.bluetooth.stats.summary)
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(Theme.secondaryLabel)
                     .padding(10)
                     .allowsHitTesting(false)
-            } else if let sim = hub.simulated, let last = sim.log.last {
+            } else if hub.settings.transport == .bluetooth, let sim = hub.simulated, let last = sim.log.last {
                 Text("\(sim.eventCount) events · last report \(last)")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(Theme.secondaryLabel)

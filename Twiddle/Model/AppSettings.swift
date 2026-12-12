@@ -70,6 +70,12 @@ final class AppSettings {
     var lastLandscape: OrientationLock { didSet { save(lastLandscape.rawValue, "lastLandscape") } }
     var updateChannel: UpdateChannel { didSet { save(updateChannel.rawValue, "updateChannel") } }
     var autoCheckUpdates: Bool { didSet { save(autoCheckUpdates, "autoCheckUpdates") } }
+    /// The computer to control over Wi-Fi (password kept in the Keychain).
+    var wifiTarget: VNCTarget? {
+        didSet { defaults.set(wifiTarget.flatMap { try? JSONEncoder().encode($0) }, forKey: "wifiTarget") }
+    }
+    /// Screen pixels per unit of motion over Wi-Fi.
+    var wifiSpeed: Double { didSet { save(wifiSpeed, "wifiSpeed") } }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -96,6 +102,8 @@ final class AppSettings {
         updateChannel = UpdateChannel(rawValue: defaults.string(forKey: "updateChannel") ?? "")
             ?? Updater.builtChannel ?? .nightly
         autoCheckUpdates = defaults.object(forKey: "autoCheckUpdates") as? Bool ?? true
+        wifiTarget = defaults.data(forKey: "wifiTarget").flatMap { try? JSONDecoder().decode(VNCTarget.self, from: $0) }
+        wifiSpeed = defaults.object(forKey: "wifiSpeed") as? Double ?? 1.0
     }
 
     var gestureSettings: GestureSettings {

@@ -25,25 +25,40 @@ struct SettingsView: View {
                     }
                     Picker("Connection", selection: $settings.transport) {
                         Text("Bluetooth").tag(TransportKind.bluetooth)
-                        Text("Wi-Fi (Screen Sharing) — coming soon").tag(TransportKind.wifi)
-                            .selectionDisabled()
+                        Text("Wi-Fi (Screen Sharing)").tag(TransportKind.wifi)
                     }
-                    LabeledContent("Pairing name") {
-                        TextField("Twiddle", text: $settings.advertisedName)
-                            .multilineTextAlignment(.trailing)
-                            .autocorrectionDisabled()
-                            .onSubmit { hub.bluetooth.advertisedName = settings.advertisedName }
+                    if settings.transport == .wifi {
+                        NavigationLink {
+                            WiFiSetupView()
+                        } label: {
+                            LabeledContent {
+                                Text(settings.wifiTarget?.name ?? "Not set up")
+                            } label: {
+                                Label("Computer", systemImage: "wifi")
+                            }
+                        }
+                    } else {
+                        LabeledContent("Pairing name") {
+                            TextField("Twiddle", text: $settings.advertisedName)
+                                .multilineTextAlignment(.trailing)
+                                .autocorrectionDisabled()
+                                .onSubmit { hub.bluetooth.advertisedName = settings.advertisedName }
+                        }
+                        NavigationLink {
+                            ConnectView()
+                        } label: {
+                            Label("Connect from iPhone", systemImage: "laptopcomputer.and.iphone")
+                        }
+                        Button("How to pair", systemImage: "questionmark.circle") { showPairingHelp = true }
                     }
-                    NavigationLink {
-                        ConnectView()
-                    } label: {
-                        Label("Connect from iPhone", systemImage: "laptopcomputer.and.iphone")
-                    }
-                    Button("How to pair", systemImage: "questionmark.circle") { showPairingHelp = true }
                 } header: {
                     Text("Connection")
                 } footer: {
-                    Text("Twiddle shows up as a Bluetooth keyboard and mouse. Pair it from the computer's own Bluetooth settings — nothing to install. If the computer uses the same Apple ID as this iPhone, it won't list Twiddle: use Connect from iPhone instead.")
+                    if settings.transport == .wifi {
+                        Text("Wi-Fi uses the Mac's built-in Screen Sharing on your network — smoother than Bluetooth, and still nothing to install.")
+                    } else {
+                        Text("Twiddle shows up as a Bluetooth keyboard and mouse. Pair it from the computer's own Bluetooth settings — nothing to install. If the computer uses the same Apple ID as this iPhone, it won't list Twiddle: use Connect from iPhone instead.")
+                    }
                 }
 
                 Section("Computer") {
@@ -57,6 +72,7 @@ struct SettingsView: View {
                     Toggle("Acceleration", isOn: $settings.acceleration)
                     Toggle("Tap to click", isOn: $settings.tapToClick)
                     LabeledSlider(title: "Air mouse speed", value: $settings.airMouseSpeed, range: 0.3...3)
+                    if settings.transport == .bluetooth {
                     Picker("Pointer updates", selection: $settings.motionRate) {
                         Text("Auto").tag(-1.0)
                         Text("30 per second").tag(30.0)
@@ -65,12 +81,16 @@ struct SettingsView: View {
                         Text("90 per second").tag(90.0)
                         Text("No limit").tag(0.0)
                     }
+                    }
                 } header: {
                     Text("Pointer")
                 } footer: {
-                    Text("Auto measures how fast the Bluetooth link is and stays under it. If the pointer lags behind your finger, use fewer updates; if it looks choppy, try more.")
+                    if settings.transport == .bluetooth {
+                        Text("Auto measures how fast the Bluetooth link is and stays under it. If the pointer lags behind your finger, use fewer updates; if it looks choppy, try more.")
+                    }
                 }
 
+                if settings.transport == .bluetooth {
                 Section {
                     LinkStatsRows(stats: hub.bluetooth.stats)
                     Toggle("Show on trackpad", isOn: $settings.showLinkStats)
@@ -82,6 +102,7 @@ struct SettingsView: View {
                     Text("Bluetooth link")
                 } footer: {
                     Text("Measured after connecting. \"Busy\" counts the times iOS couldn't keep up; if it keeps rising, try fewer pointer updates.")
+                }
                 }
 
                 Section("Screen") {

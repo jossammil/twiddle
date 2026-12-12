@@ -10,6 +10,8 @@ final class InputHub {
 
     let settings: AppSettings
     let bluetooth: BLEHIDTransport
+    /// Wi-Fi: the computer's built-in screen sharing.
+    let wifi = VNCTransport()
     /// Connects from the phone to computers that won't pair from their side.
     let connector = HostConnector()
     let simulated: SimulatedTransport?
@@ -37,6 +39,7 @@ final class InputHub {
     }
 
     var transport: InputTransport {
+        if settings.transport == .wifi { return wifi }
         if let simulated { return simulated }
         return bluetooth
     }
@@ -44,8 +47,22 @@ final class InputHub {
     var status: TransportStatus { transport.status }
 
     func start() {
-        transport.start()
-        if simulated == nil { connector.start() }
+        applyTransport()
+    }
+
+    /// Starts the chosen connection and stops the other.
+    func applyTransport() {
+        if settings.transport == .wifi {
+            (simulated as InputTransport?)?.stop()
+            if simulated == nil { bluetooth.stop() }
+            wifi.speed = settings.wifiSpeed
+            wifi.configure(settings.wifiTarget)
+            wifi.start()
+        } else {
+            wifi.stop()
+            transport.start()
+            if simulated == nil { connector.start() }
+        }
     }
 
     // MARK: Raw
@@ -53,6 +70,7 @@ final class InputHub {
     func send(_ events: [InputEvent]) {
         guard !events.isEmpty else { return }
         bluetooth.motionRate = settings.motionRate
+        if wifi.speed != settings.wifiSpeed { wifi.speed = settings.wifiSpeed }
         transport.send(events)
     }
 

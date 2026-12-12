@@ -70,6 +70,8 @@ struct RootView: View {
         }
         .onChange(of: hub.status.isConnected, initial: true) { _, _ in updateIdleTimer() }
         .onChange(of: hub.settings.keepAwake) { _, _ in updateIdleTimer() }
+        .onChange(of: hub.settings.transport) { _, _ in hub.applyTransport() }
+        .onChange(of: hub.settings.wifiTarget) { _, _ in hub.applyTransport() }
         .onChange(of: hub.settings.orientation) { _, lock in
             OrientationController.shared.apply(lock) { hub.notice($0) }
         }

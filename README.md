@@ -60,9 +60,18 @@ On a Mac, the Keyboard Setup Assistant may appear the first time. Finish it, pic
 1. Keep the computer awake with its Bluetooth settings open.
 2. In Twiddle, open Settings → **Connect from iPhone** and tap the computer.
 
-The computer accepts the link with the keys iCloud already shared and starts using Twiddle's keyboard and mouse. After that, Twiddle reconnects to it whenever the app is open.
+The computer accepts the link with the keys iCloud already shared and starts using Twiddle's keyboard and mouse. Then the iPhone lets go and the computer reconnects by itself, which gives a steadier link. If it doesn't come back within a few seconds, the iPhone connects again. After that, Twiddle reconnects to it whenever the app is open.
 
 **Trouble?** Forget the device on both the computer and the iPhone (Settings → Bluetooth), then pair again.
+
+## Wi-Fi
+
+Bluetooth from an iPhone to a Mac delivers pointer movement only about every 30 ms, so the cursor moves in small steps. Wi-Fi mode doesn't have that limit. It drives the Mac's built-in **Screen Sharing**, so nothing is installed on the computer either way.
+
+1. On the Mac, open System Settings → General → Sharing and turn on **Screen Sharing**. Click ⓘ and make sure your account is allowed.
+2. In Twiddle, open Settings → Connection → **Wi-Fi (Screen Sharing)** → Computer. Pick the Mac from the nearby list or type its address, then enter your Mac user name and password and tap **Save and Connect**.
+
+The password stays in the iPhone's Keychain. Twiddle sends only input and never draws the screen. Media and volume keys don't work over Wi-Fi; use Bluetooth for those.
 
 ## Build
 
@@ -87,9 +96,15 @@ scripts/package-ipa.sh
 
 The iOS Simulator has no Bluetooth. There, Twiddle uses a log-only transport that shows the last HID report on the trackpad, so you can still try the interface.
 
+To try Wi-Fi mode without a real Mac login, run the stand-in server and point Twiddle at `127.0.0.1`, port 5901 (its test account is in the script):
+
+```bash
+python3 scripts/fake-vnc-server.py
+```
+
 ## Roadmap
 
-- **Wi-Fi mode:** control a Mac or Linux desktop through its built-in **Screen Sharing (VNC)**, again with nothing installed. Turn on Screen Sharing once on the computer. This also works over a USB cable using Personal Hotspot.
+- **Wi-Fi mode** for Linux desktops and other VNC servers, and over a USB cable using Personal Hotspot.
 - **USB dongle:** optional ESP32-S3 firmware that relays the phone's Bluetooth HID to a real USB keyboard and mouse, for BIOS screens and machines without Bluetooth.
 - More keyboard layouts besides US ANSI.
 
