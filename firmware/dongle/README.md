@@ -19,7 +19,7 @@ The status light works on DevKitC-1 boards, both GPIO 48 (v1.0) and GPIO 38 (v1.
 
 ## Install
 
-Open the installer page in Chrome or Edge, connect the board and click **Install**. Or flash `twiddle-dongle-esp32s3.bin` from the [nightly release](https://github.com/jossammil/twiddle/releases/tag/nightly) at offset `0x0` with any ESP flashing tool:
+Open the [installer page](https://jossammil.github.io/twiddle/dongle/) in Chrome or Edge, connect the board and click **Install**. Or flash `twiddle-dongle-esp32s3.bin` from the [nightly release](https://github.com/jossammil/twiddle/releases/tag/nightly) at offset `0x0` with any ESP flashing tool:
 
 ```bash
 esptool --chip esp32s3 write-flash 0x0 twiddle-dongle-esp32s3.bin
