@@ -2,8 +2,10 @@
 //
 // Connects to the Twiddle app on an iPhone the same way a computer does:
 // over Bluetooth LE, as a HID-over-GATT host. Every input report the phone
-// sends is passed on, unchanged, to a USB keyboard and mouse. The computer
-// (or TV) sees an ordinary wired keyboard and mouse.
+// sends is passed on, unchanged, to a USB keyboard and mouse, so the
+// computer (or TV) sees an ordinary wired keyboard and mouse; or to a
+// Bluetooth keyboard and mouse, "Twiddle Relay", for devices that won't pair
+// with an iPhone (Meta Quest, Google TV).
 
 #include "esp_log.h"
 #include "nvs_flash.h"

@@ -76,8 +76,33 @@ final class InputHub {
 
     /// The saved profile for a device, or a fresh one (saved only if the user saves it).
     func profile(for id: String) -> DeviceProfile {
-        profiles[id] ?? DeviceProfile(id: id, name: profiles.unusedName(), platform: settings.platform,
-                                      layoutID: settings.activeLayoutID)
+        profiles[id] ?? freshProfile(for: id)
+    }
+
+    /// A first guess for a device never seen before, from what the dongle knows about it.
+    private func freshProfile(for id: String) -> DeviceProfile {
+        var name = profiles.unusedName()
+        var platform = settings.platform
+        if let dongle = bluetooth.dongle(for: id) {
+            switch BLEHIDTransport.dongleOutput(id) {
+            case .usb:
+                name = "Dongle USB"
+            case .bluetooth:
+                let reported = dongle.status?.bluetoothName ?? "Bluetooth device"
+                name = reported
+                let lower = reported.lowercased()
+                if lower.contains("quest") || lower.contains("oculus") || lower.contains("meta") {
+                    platform = .quest
+                } else if lower.contains("tv") || lower.contains("chromecast") || lower.contains("android") {
+                    platform = .androidTV
+                }
+            default:
+                name = "USB dongle"
+            }
+            if profiles.all.contains(where: { $0.name == name }) { name += " \(profiles.all.count + 1)" }
+        }
+        return DeviceProfile(id: id, name: name, platform: platform, layoutID: settings.activeLayoutID,
+                             pointerSpeed: settings.pointerSpeed, scrollSpeed: settings.scrollSpeed)
     }
 
     func activate(_ id: String) {
@@ -93,9 +118,9 @@ final class InputHub {
             apply(profile)
             if (multiHost?.hosts.count ?? 0) > 1 { notice("Now controlling \(profile.name)") }
         } else {
-            profiles[id] = DeviceProfile(id: id, name: profiles.unusedName(), platform: settings.platform,
-                                         layoutID: settings.activeLayoutID,
-                                         pointerSpeed: settings.pointerSpeed, scrollSpeed: settings.scrollSpeed)
+            let profile = freshProfile(for: id)
+            profiles[id] = profile
+            apply(profile)
             newDeviceID = id
         }
     }

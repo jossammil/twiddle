@@ -30,7 +30,7 @@ struct DevicesView: View {
                                             .foregroundStyle(active ? Theme.accent : Theme.secondaryLabel)
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(profile?.name ?? "New device").foregroundStyle(Theme.label)
-                                            Text(active ? "Getting input" : "Connected · tap to switch")
+                                            Text(subtitle(for: host.id, active: active))
                                                 .font(.caption)
                                                 .foregroundStyle(Theme.secondaryLabel)
                                         }
@@ -57,6 +57,9 @@ struct DevicesView: View {
                 }
 
                 if hub.settings.transport == .bluetooth {
+                    ForEach(dongleLinks, id: \.self) { link in
+                        DongleSection(link: link)
+                    }
                     Section {
                         Toggle("Let a second device connect", isOn: $settings.stayVisible)
                     } footer: {
@@ -100,6 +103,70 @@ struct DevicesView: View {
                 DeviceEditor(profile: profile)
             }
         }
+    }
+
+    private var dongleLinks: [String] {
+        hub.bluetooth.dongles.keys.sorted()
+    }
+
+    private func subtitle(for id: String, active: Bool) -> String {
+        let via: String? = switch BLEHIDTransport.dongleOutput(id) {
+        case .usb: "Dongle, USB"
+        case .bluetooth: "Dongle, Bluetooth"
+        default: hub.bluetooth.dongle(for: id) != nil ? "Dongle" : nil
+        }
+        let state = active ? "Getting input" : "Connected · tap to switch"
+        return via.map { "\($0) · \(state)" } ?? state
+    }
+}
+
+/// A Twiddle USB dongle: what it's connected to, and pairing its Bluetooth output.
+struct DongleSection: View {
+    @Environment(InputHub.self) private var hub
+    let link: String
+    @State private var confirmForget = false
+
+    var body: some View {
+        let status = hub.bluetooth.dongle(for: link)?.status
+        Section {
+            if let status {
+                LabeledContent("USB", value: status.usbMounted ? "Connected" : "Not plugged into a computer or TV")
+                LabeledContent("Bluetooth out", value: bluetoothText(status))
+                if status.pairingOpen {
+                    Label("Pairing is open for 2 minutes. On the device, open Bluetooth settings and pick “Twiddle Relay”.",
+                          systemImage: "dot.radiowaves.left.and.right")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.accent)
+                } else {
+                    Button {
+                        hub.bluetooth.send(.openPairing, toDongle: link)
+                    } label: {
+                        Label("Pair a Bluetooth Device…", systemImage: "plus.circle")
+                    }
+                }
+                if status.hasBluetoothDevices {
+                    Button("Forget Bluetooth Devices", role: .destructive) { confirmForget = true }
+                }
+            } else {
+                Text("Connecting to the dongle…").foregroundStyle(Theme.secondaryLabel)
+            }
+        } header: {
+            Text(status.map { "USB dongle · firmware \($0.firmware)" } ?? "USB dongle")
+        } footer: {
+            Text("The dongle also works as a Bluetooth keyboard and mouse, for a Meta Quest or anything else that won't pair with an iPhone. Plug it into any USB charger and pair “Twiddle Relay” from the device. Each output shows above as its own device.")
+        }
+        .confirmationDialog("Forget the Bluetooth devices paired with the dongle?", isPresented: $confirmForget,
+                            titleVisibility: .visible) {
+            Button("Forget", role: .destructive) { hub.bluetooth.send(.forgetBluetooth, toDongle: link) }
+        } message: {
+            Text("They'll need to pair with “Twiddle Relay” again. Also remove it from their Bluetooth settings.")
+        }
+    }
+
+    private func bluetoothText(_ status: DongleStatus) -> String {
+        if status.bluetoothConnected { return status.bluetoothName ?? "Connected" }
+        if status.pairingOpen { return "Waiting to pair" }
+        return status.hasBluetoothDevices ? "Paired device not connected" : "Nothing paired"
     }
 }
 

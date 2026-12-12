@@ -1,12 +1,15 @@
-// Status LED and the forget button.
+// Status LED and the button.
 //
-//   blue, slow blink   looking for the phone
-//   yellow, fast blink connecting or pairing
-//   green              relaying input
-//   red, slow blink    no USB host (plugged into a charger, or the host is off)
-//   white flash        phone forgotten
+//   purple, slow blink  a Bluetooth device can pair ("Twiddle Relay")
+//   red, slow blink     nothing to send to: no USB host and no Bluetooth device
+//   blue, slow blink    looking for the phone
+//   yellow, fast blink  connecting to or pairing with the phone
+//   green               relaying input over USB
+//   cyan                relaying input over Bluetooth
+//   white flash         phone forgotten
 //
-// Hold the BOOT button for 3 seconds to forget the paired phone.
+// Press the BOOT button briefly to let a Bluetooth device pair (press again
+// to stop). Hold it for 3 seconds to forget the paired phone.
 
 #include "driver/gpio.h"
 #include "esp_log.h"
@@ -21,6 +24,7 @@ static const char *TAG = "status";
 
 #define BRIGHTNESS 24 // of 255; these LEDs are bright
 #define HOLD_TO_FORGET_MS 3000
+#define SHORT_PRESS_MS 800
 
 static led_strip_handle_t strips[2];
 static volatile link_status_t current = STATUS_SEARCHING;
@@ -63,6 +67,7 @@ static void status_task(void *arg)
     const int button = CONFIG_TWIDDLE_FORGET_GPIO;
     int64_t pressed_since = 0;
     bool forgot = false;
+    bool was_mounted = false;
     uint8_t last[3] = { 1, 1, 1 };
 
     for (uint32_t tick = 0;; tick++) {
@@ -78,8 +83,18 @@ static void status_task(void *arg)
                 status_flash(BRIGHTNESS, BRIGHTNESS, BRIGHTNESS);
             }
         } else {
+            if (pressed_since != 0 && !forgot && now - pressed_since < SHORT_PRESS_MS) {
+                host_link_toggle_pairing_async();
+            }
             pressed_since = 0;
             forgot = false;
+        }
+
+        // A computer or TV came or went: re-route, and tell the app.
+        bool mounted = usb_hid_mounted();
+        if (mounted != was_mounted) {
+            was_mounted = mounted;
+            relay_changed_async();
         }
 
         // Colour for this 50 ms tick.
@@ -90,7 +105,10 @@ static void status_task(void *arg)
             rgb[0] = flash_rgb[0];
             rgb[1] = flash_rgb[1];
             rgb[2] = flash_rgb[2];
-        } else if (!usb_hid_mounted()) {
+        } else if (host_link_pairing_open()) {
+            rgb[0] = slow_on ? BRIGHTNESS * 2 / 3 : 0;
+            rgb[2] = slow_on ? BRIGHTNESS : 0;
+        } else if (relay_output() == OUTPUT_NONE) {
             rgb[0] = slow_on ? BRIGHTNESS : 0;
         } else {
             switch (current) {
@@ -103,6 +121,9 @@ static void status_task(void *arg)
                 break;
             case STATUS_READY:
                 rgb[1] = BRIGHTNESS / 2;
+                if (relay_output() == OUTPUT_BLUETOOTH) {
+                    rgb[2] = BRIGHTNESS / 2;
+                }
                 break;
             }
         }

@@ -28,6 +28,10 @@ enum GATT {
     static let batteryService = sig("180F")
     static let batteryLevel = sig("2A19")
 
+    /// Twiddle's own service, used by the USB dongle (HIDKit `DongleProtocol`).
+    static let dongleService = CBUUID(string: DongleProtocol.serviceUUID)
+    static let dongleControl = CBUUID(string: DongleProtocol.characteristicUUID)
+
     /// pid.codes open-source vendor ID and a test product ID.
     static let vendorID: UInt16 = 0x1209
     static let productID: UInt16 = 0x0007
@@ -66,8 +70,16 @@ final class BLEHIDTransport: NSObject, MultiHostTransport {
     }
     /// Called when the number of computers using the keyboard/mouse changes.
     @ObservationIgnored var onHostsChanged: ((Int) -> Void)?
-    /// Every device connected right now, oldest first.
+    /// Every device that can get input right now, oldest first. A USB dongle
+    /// appears once per output it has: "<link>/usb" and "<link>/bt:<address>".
     private(set) var hosts: [ConnectedHost] = []
+    /// Bluetooth links (centrals) connected, oldest first.
+    @ObservationIgnored private var links: [ConnectedHost] = []
+    /// Links that are Twiddle dongles, with what each last reported (nil until it does).
+    private(set) var dongles: [String: DongleStatus?] = [:]
+    @ObservationIgnored private var dongleControl: CBMutableCharacteristic?
+    @ObservationIgnored private var pendingCommands: [(link: String, data: Data)] = []
+    @ObservationIgnored private var firstSeen: [String: Date] = [:]
     /// The device that gets input; the others stay connected but idle.
     private(set) var activeHostID: String?
     @ObservationIgnored var onActiveHostChanged: ((String?) -> Void)?
@@ -169,29 +181,138 @@ final class BLEHIDTransport: NSObject, MultiHostTransport {
 
     static func hostID(_ central: CBCentral) -> String { "ble:" + central.identifier.uuidString }
 
+    /// The Bluetooth link a host id goes over ("ble:<UUID>/usb" → "ble:<UUID>").
+    static func linkID(_ hostID: String) -> String {
+        hostID.split(separator: "/", maxSplits: 1).first.map(String.init) ?? hostID
+    }
+
+    /// The dongle output a host id names, if it names one.
+    static func dongleOutput(_ hostID: String) -> DongleOutput? {
+        if hostID.hasSuffix("/usb") { return .usb }
+        if hostID.contains("/bt:") { return .bluetooth }
+        return nil
+    }
+
+    private static func hostID(link: String, output: DongleOutput, status: DongleStatus) -> String? {
+        switch output {
+        case .usb: status.usbMounted ? link + "/usb" : nil
+        case .bluetooth: status.bluetoothConnected ? link + "/bt:" + (status.bluetoothAddress ?? "0") : nil
+        case .none: nil
+        }
+    }
+
     /// Only the active device gets reports (nil sends to all, used before any is chosen).
     private var target: [CBCentral]? {
-        activeHostID.flatMap { centrals[$0] }.map { [$0] }
+        activeHostID.flatMap { centrals[Self.linkID($0)] }.map { [$0] }
     }
 
     func activate(_ id: String) {
-        guard id != activeHostID, centrals[id] != nil else { return }
-        // Let go of anything held on the device being left.
-        send([.releaseAll])
-        flush()
-        queue = []
-        pendingMotion = nil
-        builder = ReportBuilder()
-        lastButtons = 0
+        guard id != activeHostID, hosts.contains(where: { $0.id == id }) else { return }
+        setActive(id)
+    }
+
+    /// The dongle a host id belongs to, and what it last reported.
+    func dongle(for hostID: String) -> (link: String, status: DongleStatus?)? {
+        let link = Self.linkID(hostID)
+        guard let status = dongles[link] else { return nil }
+        return (link, status)
+    }
+
+    /// Sends a command to the dongle on this link.
+    func send(_ command: DongleCommand, toDongle link: String) {
+        guard dongles[link] != nil else { return }
+        pendingCommands.append((link, Data(command.bytes)))
+        flushCommands()
+    }
+
+    private func setActive(_ id: String?) {
+        guard id != activeHostID else { return }
+        let oldLink = activeHostID.map(Self.linkID)
+        let newLink = id.map(Self.linkID)
+        if oldLink != nil {
+            // Let go of anything held on the device being left.
+            send([.releaseAll])
+            flush()
+        }
+        if oldLink != newLink {
+            queue = []
+            pendingMotion = nil
+            builder = ReportBuilder()
+            lastButtons = 0
+        }
         activeHostID = id
+        if let id, let newLink, let output = Self.dongleOutput(id) {
+            send(.prefer(output), toDongle: newLink)
+        }
         onActiveHostChanged?(id)
-        measureLink(after: [0.3])
+        if oldLink != newLink, id != nil { measureLink(after: [0.3]) }
         updateStatus()
+    }
+
+    /// Rebuilds `hosts` from the links and what the dongles report, then picks
+    /// which one is active: `preferred`, else anything that just connected,
+    /// else the current one, else another output of the same dongle.
+    private func hostsChanged(preferring preferred: String? = nil) {
+        let before = Set(hosts.map(\.id))
+        var rebuilt: [ConnectedHost] = []
+        for link in links {
+            guard let entry = dongles[link.id] else {
+                rebuilt.append(link)
+                continue
+            }
+            guard let status = entry else { continue } // wait for the dongle's first report
+            let outputs = [DongleOutput.usb, .bluetooth].compactMap { Self.hostID(link: link.id, output: $0, status: status) }
+            if outputs.isEmpty {
+                rebuilt.append(link)
+            }
+            for id in outputs {
+                rebuilt.append(ConnectedHost(id: id, since: firstSeen[id] ?? link.since))
+            }
+        }
+        for host in rebuilt where firstSeen[host.id] == nil { firstSeen[host.id] = .now }
+        firstSeen = firstSeen.filter { id, _ in rebuilt.contains { $0.id == id } }
+        hosts = rebuilt
+
+        let ids = rebuilt.map(\.id)
+        // A USB output appearing (a dongle powering up with its TV) doesn't take over.
+        let fresh = ids.filter { !before.contains($0) && Self.dongleOutput($0) != .usb }
+        var next: String?
+        if let preferred, ids.contains(preferred) {
+            next = preferred
+        } else if let newest = fresh.last {
+            next = newest
+        } else if let active = activeHostID, ids.contains(active) {
+            next = active
+        } else if let active = activeHostID {
+            let link = Self.linkID(active)
+            let sameDongle = ids.filter { Self.linkID($0) == link }
+            let inUse = (dongles[link] ?? nil).flatMap { Self.hostID(link: link, output: $0.output, status: $0) }
+            next = inUse.flatMap { ids.contains($0) ? $0 : nil } ?? sameDongle.first ?? ids.last
+        } else {
+            next = ids.last
+        }
+        setActive(next)
+        updateStatus()
+    }
+
+    private func flushCommands() {
+        guard let manager, let dongleControl else { return }
+        while let command = pendingCommands.first {
+            guard let central = centrals[command.link] else {
+                pendingCommands.removeFirst()
+                continue
+            }
+            guard manager.updateValue(command.data, for: dongleControl, onSubscribedCentrals: [central]) else { return }
+            pendingCommands.removeFirst()
+        }
     }
 
     private func forgetHosts() {
         centrals = [:]
+        links = []
         hosts = []
+        dongles = [:]
+        pendingCommands = []
         connectedHosts = 0
         if activeHostID != nil {
             activeHostID = nil
@@ -298,10 +419,19 @@ final class BLEHIDTransport: NSObject, MultiHostTransport {
         let hid = CBMutableService(type: GATT.hidService, primary: true)
         hid.characteristics = characteristics
 
-        pendingServices = 3
+        // Twiddle Control, for the USB dongle. Added last so the HID handles don't move.
+        let dongle = CBMutableCharacteristic(type: GATT.dongleControl,
+                                             properties: [.notify, .write, .writeWithoutResponse],
+                                             value: nil, permissions: [.writeEncryptionRequired])
+        dongleControl = dongle
+        let dongleService = CBMutableService(type: GATT.dongleService, primary: true)
+        dongleService.characteristics = [dongle]
+
+        pendingServices = 4
         manager.add(deviceInfo)
         manager.add(batteryService)
         manager.add(hid)
+        manager.add(dongleService)
     }
 
     private func restartAdvertising() {
@@ -371,6 +501,7 @@ final class BLEHIDTransport: NSObject, MultiHostTransport {
     }
 
     private func flush() {
+        flushCommands()
         guard let manager, calibration == .idle else { return }
         while let report = queue.first {
             guard let characteristic = inputs[report.id] else {
@@ -537,7 +668,8 @@ final class BLEHIDTransport: NSObject, MultiHostTransport {
             return
         }
         if connectedHosts > 0 {
-            status = .connected(connectedHosts == 1 ? "Computer connected" : "\(connectedHosts) devices connected")
+            let count = max(hosts.count, 1)
+            status = .connected(count == 1 ? "Computer connected" : "\(count) devices connected")
         } else if servicesReady {
             status = .waiting
         }
@@ -607,25 +739,33 @@ extension BLEHIDTransport: @preconcurrency CBPeripheralManagerDelegate {
         let isNewHost = subscriptions[central.identifier, default: 0] == 0
         subscriptions[central.identifier, default: 0] += 1
         connectedHosts = subscriptions.count
+        let id = Self.hostID(central)
+        if characteristic === dongleControl, dongles[id] == nil {
+            // A Twiddle dongle (it subscribes here first). It is listed once it reports.
+            dongles[id] = .some(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, let entry = self.dongles[id], entry == nil else { return }
+                    self.dongles[id] = DongleStatus()
+                    self.hostsChanged(preferring: id)
+                }
+            }
+            if !isNewHost { hostsChanged() }
+        }
         if isNewHost {
-            let id = Self.hostID(central)
             centrals[id] = central
-            hosts.append(ConnectedHost(id: id, since: .now))
+            links.append(ConnectedHost(id: id, since: .now))
             peripheral.setDesiredConnectionLatency(.low, for: central)
             startStatsTimer()
-            if activeHostID == nil {
-                activeHostID = id
-                onActiveHostChanged?(id)
-                // Measure once subscriptions settle, and again after the host has
-                // had time to change the connection parameters.
-                measureLink(after: [1.5, 8])
-            } else {
-                // The device just reached for is the one to use.
-                activate(id)
-                measureLink(after: [1.5, 8])
-            }
+            // The device just reached for is the one to use.
+            hostsChanged(preferring: id)
+            // Measure once subscriptions settle, and again after the host has
+            // had time to change the connection parameters.
+            if let active = activeHostID, Self.linkID(active) == id { measureLink(after: [1.5, 8]) }
         }
-        if characteristic === battery {
+        if characteristic === dongleControl {
+            // Nothing to send yet; the dongle reports first.
+        } else if characteristic === battery {
             peripheral.updateValue(Data([batteryPercent]), for: battery!, onSubscribedCentrals: [central])
         } else if let data = value(for: characteristic), let mutable = characteristic as? CBMutableCharacteristic {
             // Hosts may stall until they get a first (empty) report.
@@ -643,16 +783,19 @@ extension BLEHIDTransport: @preconcurrency CBPeripheralManagerDelegate {
         if remaining <= 0 {
             let id = Self.hostID(central)
             centrals[id] = nil
-            hosts.removeAll { $0.id == id }
-            if activeHostID == id {
+            links.removeAll { $0.id == id }
+            dongles[id] = nil
+            pendingCommands.removeAll { $0.link == id }
+            if let active = activeHostID, Self.linkID(active) == id {
+                // Nothing held can be let go of on a device that's gone.
                 queue = []
                 pendingMotion = nil
                 lastButtons = 0
                 builder = ReportBuilder()
-                activeHostID = hosts.last?.id
-                onActiveHostChanged?(activeHostID)
-                if activeHostID != nil { measureLink(after: [0.3]) }
+                activeHostID = nil
+                onActiveHostChanged?(nil)
             }
+            hostsChanged()
         }
         if connectedHosts == 0 {
             queue = []
@@ -691,6 +834,16 @@ extension BLEHIDTransport: @preconcurrency CBPeripheralManagerDelegate {
         for request in requests {
             if request.characteristic === keyboardOutput, let byte = request.value?.first {
                 ledState = byte
+            }
+            if request.characteristic === dongleControl, let value = request.value,
+               let status = DongleStatus(bytes: [UInt8](value)) {
+                let link = Self.hostID(request.central)
+                guard centrals[link] != nil else { continue }
+                let first = (dongles[link] ?? nil) == nil
+                dongles[link] = status
+                // On its first report, carry on with whatever the dongle is already driving.
+                hostsChanged(preferring: first ? Self.hostID(link: link, output: status.output, status: status) ?? link : nil)
+                if first, let active = activeHostID, Self.linkID(active) == link { measureLink(after: [1.5, 8]) }
             }
             // Protocol Mode and Control Point writes (boot mode, suspend) need no action:
             // we always send report-protocol reports.

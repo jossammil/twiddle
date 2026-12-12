@@ -32,8 +32,9 @@ static const uint8_t keyboard_report_desc[] = {
 };
 
 // Mouse (ID 2), consumer (ID 3) and system (ID 4) collections, copied from
-// HIDKit's ReportDescriptor so the phone's reports fit unchanged.
-static const uint8_t other_report_desc[] = {
+// HIDKit's ReportDescriptor so the phone's reports fit unchanged. The
+// Bluetooth output uses them too.
+const uint8_t usb_hid_other_report_desc[] = {
     // Mouse: 5 buttons, 16-bit relative X/Y, wheel, horizontal pan
     0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, REPORT_MOUSE,
     0x09, 0x01, 0xA1, 0x00,
@@ -57,6 +58,7 @@ static const uint8_t other_report_desc[] = {
     0x95, 0x05, 0x81, 0x01,
     0xC0,
 };
+const size_t usb_hid_other_report_desc_len = sizeof usb_hid_other_report_desc;
 
 #define CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + ITF_COUNT * TUD_HID_DESC_LEN)
 
@@ -64,7 +66,7 @@ static const uint8_t config_desc[] = {
     TUD_CONFIG_DESCRIPTOR(1, ITF_COUNT, 0, CONFIG_TOTAL_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
     TUD_HID_DESCRIPTOR(ITF_KEYBOARD, 4, HID_ITF_PROTOCOL_KEYBOARD, sizeof keyboard_report_desc,
                        EP_KEYBOARD, 8, 1),
-    TUD_HID_DESCRIPTOR(ITF_OTHER, 5, HID_ITF_PROTOCOL_NONE, sizeof other_report_desc,
+    TUD_HID_DESCRIPTOR(ITF_OTHER, 5, HID_ITF_PROTOCOL_NONE, sizeof usb_hid_other_report_desc,
                        EP_OTHER, 16, 1),
 };
 
@@ -196,7 +198,7 @@ void usb_hid_start(void)
 
 uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance)
 {
-    return instance == ITF_KEYBOARD ? keyboard_report_desc : other_report_desc;
+    return instance == ITF_KEYBOARD ? keyboard_report_desc : usb_hid_other_report_desc;
 }
 
 uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_t report_type,
@@ -209,7 +211,8 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id, hid_report_type_
                            uint8_t const *buffer, uint16_t bufsize)
 {
     // Caps lock and other keyboard LEDs from the computer.
-    if (instance == ITF_KEYBOARD && report_type == HID_REPORT_TYPE_OUTPUT && bufsize >= 1) {
+    if (instance == ITF_KEYBOARD && report_type == HID_REPORT_TYPE_OUTPUT && bufsize >= 1
+        && relay_output() == OUTPUT_USB) {
         phone_link_set_leds(buffer[0]);
     }
 }

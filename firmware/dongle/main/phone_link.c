@@ -1,5 +1,10 @@
 // Bluetooth side: find the phone running Twiddle, bond with it, and
-// subscribe to its HID input reports, the way a computer would.
+// subscribe to its HID input reports, the way a computer would. Reports go
+// on to USB or to the Bluetooth output (relay.c).
+//
+// The app also offers a "Twiddle Control" characteristic. The dongle
+// subscribes to it before the reports, so the app knows it's a dongle, and
+// writes its status there; the app sends commands back (HIDKit DongleProtocol).
 //
 // Which phone: before any phone is paired, the first Twiddle advertiser
 // close to the dongle. After pairing, only a phone advertising the same name.
@@ -38,6 +43,19 @@ enum {
 
 enum { REPORT_TYPE_INPUT = 1, REPORT_TYPE_OUTPUT = 2 };
 
+// Twiddle Control: 7E1D5A00-3C4B-4F6E-9A21-8B5C0D7E1F30 and …5A01…, least significant byte first.
+static const ble_uuid128_t CONTROL_SERVICE = BLE_UUID128_INIT(
+    0x30, 0x1F, 0x7E, 0x0D, 0x5C, 0x8B, 0x21, 0x9A, 0x6E, 0x4F, 0x4B, 0x3C, 0x00, 0x5A, 0x1D, 0x7E);
+static const ble_uuid128_t CONTROL_CHR = BLE_UUID128_INIT(
+    0x30, 0x1F, 0x7E, 0x0D, 0x5C, 0x8B, 0x21, 0x9A, 0x6E, 0x4F, 0x4B, 0x3C, 0x01, 0x5A, 0x1D, 0x7E);
+
+enum {
+    CMD_PREFER = 0x01,
+    CMD_OPEN_PAIRING = 0x02,
+    CMD_FORGET_BLUETOOTH = 0x03,
+    CMD_STATUS = 0x04,
+};
+
 // Connection interval asked for, in 1.25 ms units: 7.5–15 ms. Apple allows
 // HID accessories as low as 11.25 ms; the phone picks within this range.
 #define CONN_ITVL_MIN 6
@@ -64,6 +82,10 @@ static struct {
     int chr_count;
     int step; // index into chrs while walking descriptors, references, subscriptions
     uint16_t output_handle;
+    uint16_t ctl_start, ctl_end; // Twiddle Control service
+    uint16_t ctl_handle;         // its characteristic's value
+    uint16_t ctl_cccd;
+    bool ctl_ready;
     bool ready;
     bool retried_pairing;
     char name[PHONE_NAME_MAX]; // advertised name of the phone being connected
@@ -87,6 +109,8 @@ static void start_scan(void);
 static void walk_descriptors(void);
 static void read_references(void);
 static void subscribe_inputs(void);
+static void discover_hid(void);
+static void discover_control(void);
 
 // MARK: - Saved phone
 
@@ -404,6 +428,108 @@ static int on_characteristic(uint16_t conn, const struct ble_gatt_error *error,
     return 0;
 }
 
+// MARK: - Twiddle Control
+//
+// Optional: an older app has no control service, and the dongle then just
+// relays (USB first, else Bluetooth). Any trouble here skips it.
+
+static int on_control_subscribed(uint16_t conn, const struct ble_gatt_error *error,
+                                 struct ble_gatt_attr *attr, void *arg)
+{
+    if (error->status == 0) {
+        s.ctl_ready = true;
+        ESP_LOGI(TAG, "Talking to the app");
+        phone_link_send_status();
+    } else {
+        ESP_LOGW(TAG, "Couldn't subscribe to the app's control channel (%d)", error->status);
+    }
+    discover_hid();
+    return 0;
+}
+
+static int on_control_descriptor(uint16_t conn, const struct ble_gatt_error *error,
+                                 uint16_t chr_val_handle, const struct ble_gatt_dsc *dsc, void *arg)
+{
+    if (error->status == 0) {
+        if (uuid_is(&dsc->uuid.u, UUID_CCCD) && s.ctl_cccd == 0) {
+            s.ctl_cccd = dsc->handle;
+        }
+        return 0;
+    }
+    static const uint8_t notify_on[2] = { 1, 0 };
+    if (s.ctl_cccd == 0 ||
+        ble_gattc_write_flat(conn, s.ctl_cccd, notify_on, sizeof notify_on, on_control_subscribed, NULL) != 0) {
+        discover_hid();
+    }
+    return 0;
+}
+
+static int on_control_characteristic(uint16_t conn, const struct ble_gatt_error *error,
+                                     const struct ble_gatt_chr *chr, void *arg)
+{
+    if (error->status == 0) {
+        s.ctl_handle = chr->val_handle;
+        return 0;
+    }
+    if (s.ctl_handle == 0 ||
+        ble_gattc_disc_all_dscs(conn, s.ctl_handle, s.ctl_end, on_control_descriptor, NULL) != 0) {
+        discover_hid();
+    }
+    return 0;
+}
+
+static void discover_control(void)
+{
+    if (s.ctl_start == 0 ||
+        ble_gattc_disc_chrs_by_uuid(s.conn, s.ctl_start, s.ctl_end, &CONTROL_CHR.u,
+                                    on_control_characteristic, NULL) != 0) {
+        discover_hid();
+    }
+}
+
+static void handle_command(const uint8_t *cmd, uint16_t len)
+{
+    if (len < 1) {
+        return;
+    }
+    switch (cmd[0]) {
+    case CMD_PREFER:
+        if (len >= 2) {
+            relay_prefer((relay_output_t)cmd[1]);
+        }
+        break;
+    case CMD_OPEN_PAIRING:
+        host_link_open_pairing();
+        break;
+    case CMD_FORGET_BLUETOOTH:
+        host_link_forget();
+        break;
+    case CMD_STATUS:
+        phone_link_send_status();
+        break;
+    default:
+        break;
+    }
+}
+
+void phone_link_send_status(void)
+{
+    if (!s.ctl_ready || s.conn == BLE_HS_CONN_HANDLE_NONE) {
+        return;
+    }
+    uint8_t buf[48];
+    size_t max = ble_att_mtu(s.conn) - 3;
+    size_t len = relay_status(buf, max < sizeof buf ? max : sizeof buf);
+    if (len > 0) {
+        ble_gattc_write_no_rsp_flat(s.conn, s.ctl_handle, buf, len);
+    }
+}
+
+uint16_t phone_link_conn(void)
+{
+    return s.conn;
+}
+
 static int on_service(uint16_t conn, const struct ble_gatt_error *error,
                       const struct ble_gatt_svc *svc, void *arg)
 {
@@ -411,6 +537,9 @@ static int on_service(uint16_t conn, const struct ble_gatt_error *error,
         if (uuid_is(&svc->uuid.u, UUID_HID_SERVICE) && s.svc_start == 0) {
             s.svc_start = svc->start_handle;
             s.svc_end = svc->end_handle;
+        } else if (ble_uuid_cmp(&svc->uuid.u, &CONTROL_SERVICE.u) == 0) {
+            s.ctl_start = svc->start_handle;
+            s.ctl_end = svc->end_handle;
         }
         return 0;
     }
@@ -422,11 +551,16 @@ static int on_service(uint16_t conn, const struct ble_gatt_error *error,
         fail("The phone has no keyboard/mouse service; is Twiddle set to Bluetooth?", 0);
         return 0;
     }
-    int rc = ble_gattc_disc_all_chrs(conn, s.svc_start, s.svc_end, on_characteristic, NULL);
+    discover_control();
+    return 0;
+}
+
+static void discover_hid(void)
+{
+    int rc = ble_gattc_disc_all_chrs(s.conn, s.svc_start, s.svc_end, on_characteristic, NULL);
     if (rc != 0) {
         fail("Characteristic request failed", rc);
     }
-    return 0;
 }
 
 static void start_discovery(void)
@@ -509,6 +643,16 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     }
 
     case BLE_GAP_EVENT_NOTIFY_RX: {
+        if (s.ctl_handle && event->notify_rx.attr_handle == s.ctl_handle) {
+            uint8_t cmd[8] = { 0 };
+            uint16_t len = OS_MBUF_PKTLEN(event->notify_rx.om);
+            if (len > sizeof cmd) {
+                len = sizeof cmd;
+            }
+            os_mbuf_copydata(event->notify_rx.om, 0, len, cmd);
+            handle_command(cmd, len);
+            return 0;
+        }
         if (!s.ready) {
             return 0;
         }
@@ -521,7 +665,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
                     len = sizeof buf;
                 }
                 os_mbuf_copydata(event->notify_rx.om, 0, len, buf);
-                usb_hid_send(c->report_id, buf, len);
+                relay_send(c->report_id, buf, len);
                 break;
             }
         }
@@ -549,6 +693,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         s.conn = BLE_HS_CONN_HANDLE_NONE;
         reset_link();
         usb_hid_release_all();
+        host_link_release_all();
         start_scan();
         return 0;
 
@@ -567,6 +712,7 @@ static void on_sync(void)
 {
     ble_hs_util_ensure_addr(0);
     ble_hs_id_infer_auto(0, &own_addr_type);
+    host_link_on_sync();
     start_scan();
 }
 
@@ -598,7 +744,8 @@ void phone_link_start(void)
 
     ble_svc_gap_init();
     ble_svc_gatt_init();
-    ble_svc_gap_device_name_set("Twiddle USB");
+    host_link_register(); // also names the dongle "Twiddle Relay"
+    relay_init_events();
     ble_store_config_init();
 
     nimble_port_freertos_init(host_task);
@@ -611,7 +758,16 @@ void phone_link_forget(void)
     if (s.conn != BLE_HS_CONN_HANDLE_NONE) {
         ble_gap_terminate(s.conn, BLE_ERR_REM_USER_CONN_TERM);
     }
-    ble_store_clear();
+    // Keep the Bluetooth output's paired devices.
+    ble_addr_t peers[CONFIG_BT_NIMBLE_MAX_BONDS];
+    int count = 0;
+    if (ble_store_util_bonded_peers(peers, &count, CONFIG_BT_NIMBLE_MAX_BONDS) == 0) {
+        for (int i = 0; i < count; i++) {
+            if (!host_link_owns_bond(&peers[i])) {
+                ble_store_util_delete_peer(&peers[i]);
+            }
+        }
+    }
 }
 
 void phone_link_set_leds(uint8_t leds)

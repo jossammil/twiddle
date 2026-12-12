@@ -77,7 +77,9 @@ The password stays in the iPhone's Keychain. Twiddle sends only input and never 
 
 For TVs, BIOS screens and computers without Bluetooth, an ESP32-S3 board (about $10) can act as a wired USB keyboard and mouse that Twiddle drives over Bluetooth. Google TV is one example: its Bluetooth pairing screen hides iPhone keyboards, but it accepts USB mice and keyboards, pointer included.
 
-Flash the board from the [installer page](https://jossammil.github.io/twiddle/dongle/) or with `twiddle-dongle-esp32s3.bin` from the nightly release, plug it in, open Twiddle and accept the pairing prompt. See [firmware/dongle](firmware/dongle) for details.
+Flash the board from the [installer page](https://jossammil.github.io/twiddle/dongle/) or with `twiddle-dongle-esp32s3.bin` from the nightly release, plug it in, open Twiddle and accept the pairing prompt.
+
+The dongle is also a Bluetooth keyboard and mouse, **Twiddle Relay**, for devices that won't pair with an iPhone, such as the **Meta Quest**: plug it into any USB charger and pair it from the device's Bluetooth settings. Twiddle shows the dongle's USB and Bluetooth sides as separate devices; tap the connection pill to switch. See [firmware/dongle](firmware/dongle) for details.
 
 ## Build
 
