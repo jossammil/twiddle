@@ -80,6 +80,14 @@ final class BLEHIDTransport: NSObject, MultiHostTransport {
     @ObservationIgnored private var dongleControl: CBMutableCharacteristic?
     @ObservationIgnored private var pendingCommands: [(link: String, data: Data)] = []
     @ObservationIgnored private var firstSeen: [String: Date] = [:]
+    /// Recent control-channel events, newest last, for the Devices screen.
+    private(set) var dongleLog: [String] = []
+
+    private func logDongle(_ line: String) {
+        let time = Date.now.formatted(date: .omitted, time: .standard)
+        dongleLog.append("\(time)  \(line)")
+        if dongleLog.count > 12 { dongleLog.removeFirst(dongleLog.count - 12) }
+    }
     /// The device that gets input; the others stay connected but idle.
     private(set) var activeHostID: String?
     @ObservationIgnored var onActiveHostChanged: ((String?) -> Void)?
@@ -222,6 +230,7 @@ final class BLEHIDTransport: NSObject, MultiHostTransport {
     func send(_ command: DongleCommand, toDongle link: String) {
         guard dongles[link] != nil else { return }
         pendingCommands.append((link, Data(command.bytes)))
+        logDongle("Sent " + command.bytes.map { String(format: "%02X", $0) }.joined(separator: " "))
         flushCommands()
     }
 
@@ -422,7 +431,7 @@ final class BLEHIDTransport: NSObject, MultiHostTransport {
         // Twiddle Control, for the USB dongle. Added last so the HID handles don't move.
         let dongle = CBMutableCharacteristic(type: GATT.dongleControl,
                                              properties: [.notify, .write, .writeWithoutResponse],
-                                             value: nil, permissions: [.writeEncryptionRequired])
+                                             value: nil, permissions: [.writeable])
         dongleControl = dongle
         let dongleService = CBMutableService(type: GATT.dongleService, primary: true)
         dongleService.characteristics = [dongle]
@@ -740,12 +749,23 @@ extension BLEHIDTransport: @preconcurrency CBPeripheralManagerDelegate {
         subscriptions[central.identifier, default: 0] += 1
         connectedHosts = subscriptions.count
         let id = Self.hostID(central)
-        if characteristic === dongleControl, dongles[id] == nil {
+        if characteristic.uuid == GATT.dongleControl, dongles[id] == nil {
             // A Twiddle dongle (it subscribes here first). It is listed once it reports.
             dongles[id] = .some(nil)
+            logDongle("Dongle connected")
+            // Ask again if its report doesn't come; list it anyway after a few seconds.
+            for delay in [1.0, 2.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, let entry = self.dongles[id], entry == nil else { return }
+                        self.send(.requestStatus, toDongle: id)
+                    }
+                }
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self, let entry = self.dongles[id], entry == nil else { return }
+                    self.logDongle("No report from the dongle")
                     self.dongles[id] = DongleStatus()
                     self.hostsChanged(preferring: id)
                 }
@@ -763,7 +783,7 @@ extension BLEHIDTransport: @preconcurrency CBPeripheralManagerDelegate {
             // had time to change the connection parameters.
             if let active = activeHostID, Self.linkID(active) == id { measureLink(after: [1.5, 8]) }
         }
-        if characteristic === dongleControl {
+        if characteristic.uuid == GATT.dongleControl {
             // Nothing to send yet; the dongle reports first.
         } else if characteristic === battery {
             peripheral.updateValue(Data([batteryPercent]), for: battery!, onSubscribedCentrals: [central])
@@ -835,10 +855,20 @@ extension BLEHIDTransport: @preconcurrency CBPeripheralManagerDelegate {
             if request.characteristic === keyboardOutput, let byte = request.value?.first {
                 ledState = byte
             }
-            if request.characteristic === dongleControl, let value = request.value,
-               let status = DongleStatus(bytes: [UInt8](value)) {
+            if request.characteristic.uuid == GATT.dongleControl, let value = request.value {
                 let link = Self.hostID(request.central)
-                guard centrals[link] != nil else { continue }
+                let bytes = [UInt8](value)
+                guard let status = DongleStatus(bytes: bytes) else {
+                    logDongle("Unreadable report: " + bytes.map { String(format: "%02X", $0) }.joined(separator: " "))
+                    continue
+                }
+                guard centrals[link] != nil, dongles[link] != nil else {
+                    logDongle("Report from a link that isn't a dongle")
+                    continue
+                }
+                logDongle("Report: firmware \(status.firmware), USB \(status.usbMounted ? "on" : "off"), "
+                          + "Bluetooth \(status.bluetoothConnected ? (status.bluetoothName ?? "on") : "off"), "
+                          + "output \(status.output)")
                 let first = (dongles[link] ?? nil) == nil
                 dongles[link] = status
                 // On its first report, carry on with whatever the dongle is already driving.

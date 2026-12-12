@@ -86,6 +86,8 @@ static struct {
     uint16_t ctl_handle;         // its characteristic's value
     uint16_t ctl_cccd;
     bool ctl_ready;
+    bool status_in_flight; // a status write is waiting for the app's reply
+    bool status_dirty;     // and another is due after it
     bool ready;
     bool retried_pairing;
     char name[PHONE_NAME_MAX]; // advertised name of the phone being connected
@@ -323,6 +325,7 @@ static void subscribe_inputs(void)
     }
     s.ready = true;
     status_set(STATUS_READY);
+    phone_link_send_status();
     if (strcmp(saved_name, s.name) != 0) {
         store_saved_name(s.name);
     }
@@ -433,17 +436,50 @@ static int on_characteristic(uint16_t conn, const struct ble_gatt_error *error,
 // Optional: an older app has no control service, and the dongle then just
 // relays (USB first, else Bluetooth). Any trouble here skips it.
 
+#define FIRST_STATUS ((void *)1)
+
+static size_t build_status(uint8_t *buf, size_t size)
+{
+    size_t max = ble_att_mtu(s.conn) - 3;
+    return relay_status(buf, max < size ? max : size);
+}
+
+static int on_status_written(uint16_t conn, const struct ble_gatt_error *error,
+                             struct ble_gatt_attr *attr, void *arg)
+{
+    s.status_in_flight = false;
+    if (error->status != 0) {
+        ESP_LOGW(TAG, "The app didn't take the status (error %d)", error->status);
+    }
+    if (arg == FIRST_STATUS) {
+        discover_hid(); // the reports, now that the app knows this is a dongle
+    }
+    if (s.status_dirty) {
+        s.status_dirty = false;
+        phone_link_send_status();
+    }
+    return 0;
+}
+
 static int on_control_subscribed(uint16_t conn, const struct ble_gatt_error *error,
                                  struct ble_gatt_attr *attr, void *arg)
 {
-    if (error->status == 0) {
-        s.ctl_ready = true;
-        ESP_LOGI(TAG, "Talking to the app");
-        phone_link_send_status();
-    } else {
+    if (error->status != 0) {
         ESP_LOGW(TAG, "Couldn't subscribe to the app's control channel (%d)", error->status);
+        discover_hid();
+        return 0;
     }
-    discover_hid();
+    s.ctl_ready = true;
+    ESP_LOGI(TAG, "Talking to the app");
+    // The first status goes as a write request, so the app has it (and the
+    // dongle knows it does) before the reports are set up.
+    uint8_t buf[48];
+    size_t len = build_status(buf, sizeof buf);
+    if (len > 0 && ble_gattc_write_flat(conn, s.ctl_handle, buf, len, on_status_written, FIRST_STATUS) == 0) {
+        s.status_in_flight = true;
+    } else {
+        discover_hid();
+    }
     return 0;
 }
 
@@ -517,11 +553,25 @@ void phone_link_send_status(void)
     if (!s.ctl_ready || s.conn == BLE_HS_CONN_HANDLE_NONE) {
         return;
     }
+    if (s.status_in_flight) {
+        s.status_dirty = true;
+        return;
+    }
     uint8_t buf[48];
-    size_t max = ble_att_mtu(s.conn) - 3;
-    size_t len = relay_status(buf, max < sizeof buf ? max : sizeof buf);
-    if (len > 0) {
-        ble_gattc_write_no_rsp_flat(s.conn, s.ctl_handle, buf, len);
+    size_t len = build_status(buf, sizeof buf);
+    if (len == 0) {
+        return;
+    }
+    int rc;
+    if (!s.ready) {
+        // Still setting up, with other requests under way: send it unacknowledged.
+        rc = ble_gattc_write_no_rsp_flat(s.conn, s.ctl_handle, buf, len);
+    } else {
+        rc = ble_gattc_write_flat(s.conn, s.ctl_handle, buf, len, on_status_written, NULL);
+        s.status_in_flight = rc == 0;
+    }
+    if (rc != 0) {
+        ESP_LOGW(TAG, "Couldn't send the status (%d)", rc);
     }
 }
 

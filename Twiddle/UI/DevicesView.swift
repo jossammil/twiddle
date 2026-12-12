@@ -129,7 +129,21 @@ struct DongleSection: View {
     var body: some View {
         let status = hub.bluetooth.dongle(for: link)?.status
         Section {
-            if let status {
+            if let status, status.firmwareMajor == 0 {
+                Label("The dongle connected but hasn't said what it's plugged into. Input goes to whichever side connected last.",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                Button {
+                    hub.bluetooth.send(.requestStatus, toDongle: link)
+                } label: {
+                    Label("Ask Again", systemImage: "arrow.clockwise")
+                }
+                Button {
+                    hub.bluetooth.send(.openPairing, toDongle: link)
+                } label: {
+                    Label("Pair a Bluetooth Device…", systemImage: "plus.circle")
+                }
+            } else if let status {
                 LabeledContent("USB", value: status.usbMounted ? "Connected" : "Not plugged into a computer or TV")
                 LabeledContent("Bluetooth out", value: bluetoothText(status))
                 if status.pairingOpen {
@@ -150,8 +164,16 @@ struct DongleSection: View {
             } else {
                 Text("Connecting to the dongle…").foregroundStyle(Theme.secondaryLabel)
             }
+            DisclosureGroup("Details") {
+                ForEach(Array(hub.bluetooth.dongleLog.enumerated()), id: \.offset) { _, line in
+                    Text(line).font(.caption.monospaced()).foregroundStyle(Theme.secondaryLabel)
+                }
+                if hub.bluetooth.dongleLog.isEmpty {
+                    Text("Nothing yet").font(.caption).foregroundStyle(Theme.secondaryLabel)
+                }
+            }
         } header: {
-            Text(status.map { "USB dongle · firmware \($0.firmware)" } ?? "USB dongle")
+            Text(status.flatMap { $0.firmwareMajor > 0 ? "USB dongle · firmware \($0.firmware)" : nil } ?? "USB dongle")
         } footer: {
             Text("The dongle also works as a Bluetooth keyboard and mouse, for a Meta Quest or anything else that won't pair with an iPhone. Plug it into any USB charger and pair “Twiddle Relay” from the device. Each output shows above as its own device.")
         }

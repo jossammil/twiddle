@@ -1,8 +1,9 @@
 // Routing: input from the phone goes to USB or to the Bluetooth device.
 //
 // The app picks one (it lists each output as its own device). Until it does,
-// or when the one it picked isn't connected, input goes to USB if a computer
-// or TV is on the other end, otherwise to the Bluetooth device.
+// or when the one it picked isn't connected, input goes to whichever
+// connected last: pairing or turning on a Quest moves input to it, and
+// plugging into a computer moves it back.
 
 #include <string.h>
 
@@ -14,7 +15,10 @@
 static const char *TAG = "relay";
 
 static relay_output_t preference = OUTPUT_NONE;
+static relay_output_t newest = OUTPUT_USB; // the output that connected last
 static relay_output_t last_output = OUTPUT_NONE;
+static bool usb_was_mounted;
+static bool bt_was_connected;
 
 relay_output_t relay_output(void)
 {
@@ -25,6 +29,9 @@ relay_output_t relay_output(void)
     }
     if (preference == OUTPUT_USB && usb) {
         return OUTPUT_USB;
+    }
+    if (newest == OUTPUT_BLUETOOTH && bt) {
+        return OUTPUT_BLUETOOTH;
     }
     return usb ? OUTPUT_USB : bt ? OUTPUT_BLUETOOTH : OUTPUT_NONE;
 }
@@ -81,6 +88,16 @@ void relay_prefer(relay_output_t output)
 
 void relay_changed(void)
 {
+    bool usb = usb_hid_mounted();
+    bool bt = host_link_connected();
+    if (usb && !usb_was_mounted) {
+        newest = OUTPUT_USB;
+    }
+    if (bt && !bt_was_connected) {
+        newest = OUTPUT_BLUETOOTH;
+    }
+    usb_was_mounted = usb;
+    bt_was_connected = bt;
     route();
     host_link_refresh();
     phone_link_send_status();

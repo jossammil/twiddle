@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #define TWIDDLE_FW_MAJOR 1
-#define TWIDDLE_FW_MINOR 1
+#define TWIDDLE_FW_MINOR 2
 
 // Report IDs, matching Twiddle's HID report map (HIDKit ReportDescriptor).
 enum {
