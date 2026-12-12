@@ -52,9 +52,15 @@ struct MacroPanel: View {
                 LazyVGrid(columns: columns, spacing: 8) {
                     if let page = currentPage {
                         ForEach(page.macros) { macro in
+                            let available = macro.isAvailable(on: hub.settings.platform)
                             MacroTile(title: macro.title, icon: macro.icon, tint: macro.tint) {
-                                hub.run(macro.steps)
+                                if available {
+                                    hub.run(macro.steps)
+                                } else {
+                                    hub.notice("\(macro.title) isn't available on \(hub.settings.platform.displayName)")
+                                }
                             }
+                            .opacity(available ? 1 : 0.35)
                             .contextMenu {
                                 Button("Edit", systemImage: "pencil") { editing = macro }
                                 Button("Duplicate", systemImage: "plus.square.on.square") { duplicate(macro) }
@@ -83,6 +89,10 @@ struct MacroPanel: View {
             Text("Long-press a button to edit it")
                 .font(.caption2)
                 .foregroundStyle(Theme.secondaryLabel)
+        }
+        .onChange(of: hub.settings.platform, initial: true) { _, platform in
+            // Open on the page made for this kind of device, if there is one.
+            if let i = library.pageIndex(for: platform) { pageIndex = i }
         }
         .sheet(item: $editing) { macro in
             MacroEditor(macro: macro) { saved in save(saved) }

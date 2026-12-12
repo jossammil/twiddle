@@ -78,11 +78,24 @@ public struct MacroPage: Codable, Hashable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
     public var macros: [Macro]
+    /// The kind of device this page was made for; the panel opens on it when that's the device in use.
+    public var platform: HostPlatform?
 
-    public init(id: UUID = UUID(), name: String, macros: [Macro]) {
+    public init(id: UUID = UUID(), name: String, macros: [Macro], platform: HostPlatform? = nil) {
         self.id = id
         self.name = name
         self.macros = macros
+        self.platform = platform
+    }
+}
+
+public extension Macro {
+    /// False when a step is a system action the platform doesn't have.
+    func isAvailable(on platform: HostPlatform) -> Bool {
+        steps.allSatisfy { step in
+            if case let .system(action) = step { return action.isAvailable(on: platform) }
+            return true
+        }
     }
 }
 

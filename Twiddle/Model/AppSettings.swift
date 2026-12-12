@@ -57,6 +57,8 @@ final class AppSettings {
     var tapToClick: Bool { didSet { save(tapToClick, "tapToClick") } }
     var multiFingerGestures: Bool { didSet { save(multiFingerGestures, "multiFingerGestures") } }
     var pinchToZoom: Bool { didSet { save(pinchToZoom, "pinchToZoom") } }
+    /// How long app tiles wait for the search box to open, in milliseconds.
+    var launcherWait: Double { didSet { save(launcherWait, "launcherWait") } }
     var edgeScroll: EdgeScroll { didSet { save(edgeScroll.rawValue, "edgeScroll") } }
     var edgeWidth: Double { didSet { save(edgeWidth, "edgeWidth") } }
     var bottomEdgeHorizontal: Bool { didSet { save(bottomEdgeHorizontal, "bottomEdgeHorizontal") } }
@@ -114,6 +116,7 @@ final class AppSettings {
         tapToClick = defaults.object(forKey: "tapToClick") as? Bool ?? true
         multiFingerGestures = defaults.object(forKey: "multiFingerGestures") as? Bool ?? true
         pinchToZoom = defaults.object(forKey: "pinchToZoom") as? Bool ?? true
+        launcherWait = defaults.object(forKey: "launcherWait") as? Double ?? 600
         edgeScroll = EdgeScroll(rawValue: defaults.string(forKey: "edgeScroll") ?? "") ?? .off
         edgeWidth = defaults.object(forKey: "edgeWidth") as? Double ?? 36
         bottomEdgeHorizontal = defaults.object(forKey: "bottomEdgeHorizontal") as? Bool ?? false

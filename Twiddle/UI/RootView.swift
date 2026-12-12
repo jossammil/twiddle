@@ -207,15 +207,15 @@ struct RootView: View {
         case .macros:
             MacroPanel().frame(height: fixedHeight).frame(maxHeight: fixedHeight == nil ? .infinity : nil)
         case .apps:
-            LauncherPanel().frame(height: fixedHeight).frame(maxHeight: fixedHeight == nil ? .infinity : nil)
-        case .keyboard, .function, .media:
-            if fixedHeight == nil {
-                ScrollView { simplePanel }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(maxHeight: .infinity)
-            } else {
-                simplePanel
+            Group {
+                if hub.settings.platform.hasAppSearch { LauncherPanel() } else { MacroPanel() }
             }
+            .frame(height: fixedHeight).frame(maxHeight: fixedHeight == nil ? .infinity : nil)
+        case .keyboard, .function, .media:
+            ScrollView { simplePanel }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: fixedHeight)
+                .frame(maxHeight: fixedHeight == nil ? .infinity : nil)
         }
     }
 
@@ -342,7 +342,8 @@ struct PanelPicker: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(Panel.allCases) { p in
+            // App tiles open apps through the host's search, which Android devices don't have.
+            ForEach(Panel.allCases.filter { $0 != .apps || hub.settings.platform.hasAppSearch }) { p in
                 let selected = drawerOpen && panel == p
                 Button {
                     hub.haptic(0.4)

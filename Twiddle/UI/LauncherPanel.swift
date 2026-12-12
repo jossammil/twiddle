@@ -16,7 +16,7 @@ struct LauncherPanel: View {
                 LazyVGrid(columns: columns, spacing: 8) {
                     ForEach(library.apps) { app in
                         MacroTile(title: app.name, icon: app.icon, tint: app.tint) {
-                            hub.run(app.steps)
+                            hub.run(app.steps(wait: Int(hub.settings.launcherWait)))
                         }
                         .contextMenu {
                             Button("Edit", systemImage: "pencil") { editing = app }

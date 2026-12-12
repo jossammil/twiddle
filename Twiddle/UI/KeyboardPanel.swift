@@ -54,7 +54,10 @@ struct KeyboardPanel: View {
                 .opacity(0.01)
         }
         .sheet(isPresented: $showComposer) {
-            ComposeSheet { text in hub.type(text) }
+            ComposeSheet { text, pressReturn in
+                hub.type(text)
+                if pressReturn { hub.tap(.returnKey) }
+            }
                 .presentationDetents([.medium])
         }
         .onAppear { focused = true }
@@ -142,27 +145,33 @@ final class CaptureTextField: UITextField {
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool { false }
 }
 
-/// Write longer text on the phone, then send it all at once.
+/// Write or dictate longer text on the phone, fix it up, then send it all at once —
+/// steadier than live typing on slow hosts such as a headset.
 struct ComposeSheet: View {
-    var send: (String) -> Void
+    var send: (String, Bool) -> Void
     @State private var text = ""
+    @AppStorage("composeReturn") private var pressReturn = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            TextEditor(text: $text)
-                .font(.body)
-                .padding(8)
-                .scrollContentBackground(.hidden)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
-                .padding()
+            VStack(spacing: 10) {
+                TextEditor(text: $text)
+                    .font(.body)
+                    .padding(8)
+                    .scrollContentBackground(.hidden)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                Toggle("Press Return after typing", isOn: $pressReturn)
+                    .font(.subheadline)
+            }
+            .padding()
                 .navigationTitle("Compose")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Type it") {
-                            send(text)
+                            send(text, pressReturn)
                             dismiss()
                         }
                         .disabled(text.isEmpty)

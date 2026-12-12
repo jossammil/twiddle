@@ -144,13 +144,20 @@ struct SettingsView: View {
                     Toggle("Keep screen awake while connected", isOn: $settings.keepAwake)
                 }
 
-                Section("Macros & Apps") {
+                Section {
+                    Stepper(value: $settings.launcherWait, in: 300...2000, step: 100) {
+                        LabeledContent("App tiles wait", value: "\(Int(settings.launcherWait)) ms")
+                    }
                     ShareLink(item: LibraryExport(data: library.exportData()),
                               preview: SharePreview("Twiddle macros", image: Image(systemName: "square.grid.3x3"))) {
                         Label("Export…", systemImage: "square.and.arrow.up")
                     }
                     Button("Import…", systemImage: "square.and.arrow.down") { importing = true }
                     Button("Restore Defaults", systemImage: "arrow.counterclockwise", role: .destructive) { confirmReset = true }
+                } header: {
+                    Text("Macros & Apps")
+                } footer: {
+                    Text("App tiles open the computer's search, type the app's name and press Return. If a name gets typed into the wrong window, make them wait longer.")
                 }
 
                 UpdateSection()
