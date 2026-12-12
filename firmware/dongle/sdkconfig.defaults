@@ -1,0 +1,23 @@
+CONFIG_IDF_TARGET="esp32s3"
+
+# Bluetooth: NimBLE as a central that bonds with the phone.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+CONFIG_BT_NIMBLE_NVS_PERSIST=y
+CONFIG_BT_NIMBLE_SM_SC=y
+CONFIG_BT_NIMBLE_EXT_ADV=n
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y
+
+# USB: two HID interfaces (boot keyboard, then mouse/media/system).
+CONFIG_TINYUSB_HID_COUNT=2
+
+# 1 ms ticks so USB reports go out as soon as the endpoint frees up.
+CONFIG_FREERTOS_HZ=1000
+
+# The native USB port becomes the keyboard/mouse, so logs go to UART0
+# (the "UART"/"COM" port on boards that have two).
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y

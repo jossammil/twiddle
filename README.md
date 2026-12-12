@@ -73,6 +73,12 @@ Bluetooth from an iPhone to a Mac delivers pointer movement only about every 30 
 
 The password stays in the iPhone's Keychain. Twiddle sends only input and never draws the screen. Media and volume keys don't work over Wi-Fi; use Bluetooth for those.
 
+## USB dongle
+
+For TVs, BIOS screens and computers without Bluetooth, an ESP32-S3 board (about $10) can act as a wired USB keyboard and mouse that Twiddle drives over Bluetooth. Google TV is one example: its Bluetooth pairing screen hides iPhone keyboards, but it accepts USB mice and keyboards, pointer included.
+
+Flash the board from the installer page or with `twiddle-dongle-esp32s3.bin` from the nightly release, plug it in, open Twiddle and accept the pairing prompt. See [firmware/dongle](firmware/dongle) for details.
+
 ## Build
 
 Requirements: Xcode 26 or later, and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
@@ -105,7 +111,6 @@ python3 scripts/fake-vnc-server.py
 ## Roadmap
 
 - **Wi-Fi mode** for Linux desktops and other VNC servers, and over a USB cable using Personal Hotspot.
-- **USB dongle:** optional ESP32-S3 firmware that relays the phone's Bluetooth HID to a real USB keyboard and mouse, for BIOS screens and machines without Bluetooth.
 - More keyboard layouts besides US ANSI.
 
 ## License

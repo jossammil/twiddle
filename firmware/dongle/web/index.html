@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install the Twiddle USB dongle</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+  <style>
+    :root { color-scheme: light dark; --accent: #0a84ff; }
+    body { font: 17px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1.25rem; }
+    h1 { font-size: 1.8rem; margin-bottom: .25rem; }
+    .lede { color: GrayText; margin-top: 0; }
+    ol li { margin: .4rem 0; }
+    .install { margin: 1.5rem 0; }
+    .note { font-size: .9rem; color: GrayText; }
+    code { font-size: .9em; }
+    esp-web-install-button button[slot="activate"] { font: inherit; font-weight: 600; color: white; background: var(--accent); border: 0; border-radius: .6rem; padding: .7rem 1.3rem; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>Twiddle USB dongle</h1>
+  <p class="lede">Turns an ESP32-S3 board into a USB keyboard and mouse that Twiddle on your iPhone controls over Bluetooth. Plug it into a TV, a computer, or a BIOS screen.</p>
+
+  <h2>Install</h2>
+  <ol>
+    <li>Use Chrome or Edge on a computer (Safari and Firefox can't talk to USB serial ports).</li>
+    <li>Connect the ESP32-S3 board with a USB data cable. On boards with two ports, use the one labelled <b>USB</b>.</li>
+    <li>Click the button and pick the board from the list.</li>
+  </ol>
+  <div class="install">
+    <esp-web-install-button manifest="manifest.json">
+      <button slot="activate">Install</button>
+      <span slot="unsupported">This browser can't install firmware. Use Chrome or Edge on a computer.</span>
+      <span slot="not-allowed">Installing needs a secure (https) page.</span>
+    </esp-web-install-button>
+  </div>
+  <p class="note">Installing again after the dongle is running: hold the board's <b>BOOT</b> button while plugging it in, so the browser can find it.</p>
+
+  <h2>Use</h2>
+  <ol>
+    <li>Plug the dongle into the TV or computer.</li>
+    <li>Open Twiddle on the iPhone, with Settings → Connection set to <b>Bluetooth</b>, and hold the phone next to the dongle.</li>
+    <li>Tap <b>Pair</b> when the iPhone asks to pair with “Twiddle USB”.</li>
+  </ol>
+  <p>The light on the board shows what it's doing: <b>blue blink</b> looking for the phone, <b>yellow blink</b> pairing, <b>green</b> ready, <b>red blink</b> nothing on the USB side. Hold <b>BOOT</b> for 3 seconds to forget the phone (white flash).</p>
+
+  <p class="note">Source and details: <a href="https://github.com/jossammil/twiddle/tree/main/firmware/dongle">github.com/jossammil/twiddle</a></p>
+</body>
+</html>

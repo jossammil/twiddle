@@ -1,0 +1,35 @@
+menu "Twiddle dongle"
+
+    config TWIDDLE_LED_GPIO
+        int "Status LED (WS2812) GPIO"
+        range -1 48
+        default 48
+        help
+            Addressable RGB LED that shows the link state. ESP32-S3-DevKitC-1
+            v1.0 uses GPIO 48. Set to -1 for none.
+
+    config TWIDDLE_LED_GPIO_ALT
+        int "Second status LED (WS2812) GPIO"
+        range -1 48
+        default 38
+        help
+            ESP32-S3-DevKitC-1 v1.1 moved the LED to GPIO 38. Driving both
+            lets one build work on either board. Set to -1 for none.
+
+    config TWIDDLE_FORGET_GPIO
+        int "Forget button GPIO"
+        range -1 48
+        default 0
+        help
+            Hold this button (BOOT on most boards) for 3 seconds to forget
+            the paired phone.
+
+    config TWIDDLE_FIRST_PAIR_RSSI
+        int "Signal needed to pair a new phone (dBm)"
+        range -100 0
+        default -70
+        help
+            Before any phone is paired, only a phone at least this close is
+            picked, so the dongle doesn't grab someone else's.
+
+endmenu
