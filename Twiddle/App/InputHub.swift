@@ -22,6 +22,8 @@ final class InputHub {
     private(set) var locked: Modifiers = []
     private(set) var isRunningMacro = false
     private(set) var lastNotice: String?
+    /// The layout editor is open over the main screen.
+    var editingLayout = false
 
     @ObservationIgnored private var macroTask: Task<Void, Never>?
     @ObservationIgnored private let impact = UIImpactFeedbackGenerator(style: .light)

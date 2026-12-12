@@ -105,10 +105,21 @@ struct SettingsView: View {
                 }
                 }
 
-                Section("Screen") {
+                Section {
                     Picker("Orientation", selection: $settings.orientation) {
                         ForEach(OrientationLock.allCases) { Text($0.title).tag($0) }
                     }
+                    Picker("Layout", selection: $settings.activeLayoutID) {
+                        ForEach(settings.layouts) { Text($0.name).tag($0.id) }
+                    }
+                    Button("Edit Layout…", systemImage: "rectangle.3.group") {
+                        dismiss()
+                        hub.editingLayout = true
+                    }
+                } header: {
+                    Text("Screen")
+                } footer: {
+                    Text("Layouts arrange the trackpad, click buttons and keys. You can also switch layouts or edit them by holding the rotate button at the top.")
                 }
 
                 Section {

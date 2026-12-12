@@ -39,6 +39,7 @@ struct RootView: View {
     @SceneStorage("drawerOpen") private var drawerOpen = true
     @SceneStorage("pointerMode") private var pointerMode: PointerMode = .trackpad
     @State private var showSettings = false
+    @State private var editorAlignment: Alignment = .bottom
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
@@ -55,6 +56,15 @@ struct RootView: View {
         .preferredColorScheme(.dark)
         .animation(.spring(duration: 0.3), value: drawerOpen)
         .animation(.spring(duration: 0.3), value: panel)
+        .animation(.spring(duration: 0.3), value: hub.settings.layout)
+        .overlay(alignment: editorAlignment) {
+            if hub.editingLayout {
+                LayoutEditor(alignment: $editorAlignment)
+                    .padding(10)
+                    .transition(.move(edge: editorAlignment == .top ? .top : .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(duration: 0.3), value: hub.editingLayout)
         .sheet(isPresented: $showSettings) { SettingsView() }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { hub.releaseAll() }
@@ -78,50 +88,104 @@ struct RootView: View {
     }
 
     private var portrait: some View {
-        VStack(spacing: 8) {
+        let p = hub.settings.layout.portrait
+        let keysShown = drawerOpen || !p.showPad
+        return VStack(spacing: 8) {
             TopBar(pointerMode: $pointerMode, drawerOpen: $drawerOpen, showSettings: $showSettings)
-            pointerSurface
-            ClickBar(height: drawerOpen ? 58 : 76)
-            HStack(spacing: 8) {
-                ModifierBar()
-                Spacer(minLength: 4)
-                PanelPicker(panel: $panel, drawerOpen: $drawerOpen)
+            if p.keysOnTop || !p.showPad {
+                portraitKeys(p, shown: keysShown)
             }
-            if drawerOpen {
-                panelContent(fixedHeight: 250)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            if p.showPad {
+                padBlock(placement: p.clickBar,
+                         size: p.clickBar == .beside ? p.clickBarSize : (drawerOpen ? p.clickBarSize : p.clickBarSize + 18),
+                         scroll: p.scrollStrip, barOnLeft: false)
+            }
+            if !p.keysOnTop && p.showPad {
+                portraitKeys(p, shown: keysShown)
             }
         }
     }
 
-    /// Phone on its side: pointer on the left, keys on the right.
+    @ViewBuilder
+    private func portraitKeys(_ p: PortraitLayout, shown: Bool) -> some View {
+        HStack(spacing: 8) {
+            ModifierBar()
+            Spacer(minLength: 4)
+            PanelPicker(panel: $panel, drawerOpen: $drawerOpen)
+        }
+        if shown {
+            panelContent(fixedHeight: p.showPad ? p.drawerHeight : nil)
+                .transition(.move(edge: p.keysOnTop ? .top : .bottom).combined(with: .opacity))
+        }
+    }
+
+    /// Phone on its side: trackpad on one side, keys on the other.
     private var landscape: some View {
-        VStack(spacing: 6) {
-            TopBar(pointerMode: $pointerMode, drawerOpen: $drawerOpen, showSettings: $showSettings)
-            HStack(alignment: .top, spacing: 10) {
-                VStack(spacing: 8) {
-                    pointerSurface
-                    ClickBar(height: 54)
-                }
-                VStack(spacing: 8) {
-                    HStack {
-                        ModifierBar()
-                        Spacer(minLength: 0)
-                    }
-                    HStack {
-                        PanelPicker(panel: $panel, drawerOpen: $drawerOpen)
-                        Spacer(minLength: 0)
-                    }
-                    if drawerOpen {
-                        panelContent(fixedHeight: nil)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
-                    } else {
-                        Spacer(minLength: 0)
-                    }
-                }
-                .frame(width: drawerOpen ? 340 : 190)
-                .frame(maxHeight: .infinity)
+        let l = hub.settings.layout.landscape
+        let keysShown = drawerOpen || !l.showPad
+        let columnWidth: CGFloat = keysShown ? l.keysWidth : (l.slimColumnWhenHidden ? 190 : 0)
+        let topBarInColumn = l.compactTopBar && l.showPad && columnWidth > 0
+        return VStack(spacing: 6) {
+            if !topBarInColumn {
+                TopBar(pointerMode: $pointerMode, drawerOpen: $drawerOpen, showSettings: $showSettings)
             }
+            HStack(alignment: .top, spacing: 10) {
+                if l.showPad && l.padSide == .left {
+                    padBlock(placement: l.clickBar, size: l.clickBarSize, scroll: l.scrollStrip, barOnLeft: true)
+                }
+                if !l.showPad {
+                    keysColumn(shown: true, topBar: false)
+                } else if columnWidth > 0 {
+                    keysColumn(shown: keysShown, topBar: topBarInColumn)
+                        .frame(width: columnWidth)
+                        .transition(.move(edge: l.padSide == .left ? .trailing : .leading).combined(with: .opacity))
+                }
+                if l.showPad && l.padSide == .right {
+                    padBlock(placement: l.clickBar, size: l.clickBarSize, scroll: l.scrollStrip, barOnLeft: false)
+                }
+            }
+        }
+    }
+
+    private func keysColumn(shown: Bool, topBar: Bool) -> some View {
+        VStack(spacing: 8) {
+            if topBar {
+                TopBar(pointerMode: $pointerMode, drawerOpen: $drawerOpen, showSettings: $showSettings)
+            }
+            HStack {
+                ModifierBar()
+                Spacer(minLength: 0)
+            }
+            HStack {
+                PanelPicker(panel: $panel, drawerOpen: $drawerOpen)
+                Spacer(minLength: 0)
+            }
+            if shown {
+                panelContent(fixedHeight: nil)
+            } else {
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    /// The trackpad with its click bar. `barOnLeft` picks the side for a bar beside it.
+    @ViewBuilder
+    private func padBlock(placement: ClickBarPlacement, size: Double, scroll: Bool, barOnLeft: Bool) -> some View {
+        let bar = ClickBar(height: size, vertical: placement == .beside, showScroll: scroll)
+        switch placement {
+        case .below:
+            VStack(spacing: 8) { pointerSurface; bar }
+        case .above:
+            VStack(spacing: 8) { bar; pointerSurface }
+        case .beside:
+            HStack(spacing: 8) {
+                if barOnLeft { bar }
+                pointerSurface
+                if !barOnLeft { bar }
+            }
+        case .hidden:
+            pointerSurface
         }
     }
 
@@ -243,6 +307,15 @@ struct OrientationButton: View {
                     Label(lock.title, systemImage: lock.symbol).tag(lock)
                 }
             }
+            Divider()
+            Menu {
+                Picker("Layout", selection: Binding(get: { settings.activeLayoutID }, set: { settings.activeLayoutID = $0 })) {
+                    ForEach(settings.layouts) { Text($0.name).tag($0.id) }
+                }
+            } label: {
+                Label("Layout: \(settings.layout.name)", systemImage: "rectangle.3.group")
+            }
+            Button("Edit Layout…", systemImage: "slider.horizontal.3") { hub.editingLayout = true }
         } label: {
             Image(systemName: settings.orientation.symbol)
                 .font(.system(size: 18, weight: .medium))
@@ -253,7 +326,7 @@ struct OrientationButton: View {
             choose(settings.orientation.isLandscape ? .portrait : settings.lastLandscape)
         }
         .accessibilityLabel("Screen orientation: \(settings.orientation.title)")
-        .accessibilityHint("Tap to switch between portrait and landscape. Hold for more choices.")
+        .accessibilityHint("Tap to switch between portrait and landscape. Hold for more choices and screen layouts.")
     }
 
     private func choose(_ lock: OrientationLock) {

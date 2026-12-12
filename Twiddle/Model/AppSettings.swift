@@ -76,6 +76,24 @@ final class AppSettings {
     }
     /// Screen pixels per unit of motion over Wi-Fi.
     var wifiSpeed: Double { didSet { save(wifiSpeed, "wifiSpeed") } }
+    /// Saved screen layouts; edits to the active one apply live.
+    var layouts: [ScreenLayout] {
+        didSet { defaults.set(try? JSONEncoder().encode(layouts), forKey: "layouts") }
+    }
+    var activeLayoutID: UUID { didSet { save(activeLayoutID.uuidString, "activeLayoutID") } }
+
+    /// The layout in use. Setting it updates the saved copy.
+    var layout: ScreenLayout {
+        get { layouts.first { $0.id == activeLayoutID } ?? layouts.first ?? ScreenLayout.Preset.padLeft.layout }
+        set {
+            if let i = layouts.firstIndex(where: { $0.id == newValue.id }) {
+                layouts[i] = newValue
+            } else {
+                layouts.append(newValue)
+            }
+            activeLayoutID = newValue.id
+        }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -104,6 +122,15 @@ final class AppSettings {
         autoCheckUpdates = defaults.object(forKey: "autoCheckUpdates") as? Bool ?? true
         wifiTarget = defaults.data(forKey: "wifiTarget").flatMap { try? JSONDecoder().decode(VNCTarget.self, from: $0) }
         wifiSpeed = defaults.object(forKey: "wifiSpeed") as? Double ?? 1.0
+        let saved = defaults.data(forKey: "layouts").flatMap { try? JSONDecoder().decode([ScreenLayout].self, from: $0) } ?? []
+        let layouts = saved.isEmpty ? ScreenLayout.presets : saved
+        self.layouts = layouts
+        if saved.isEmpty {
+            // Keep the presets' ids stable from now on, so the chosen layout survives a relaunch.
+            defaults.set(try? JSONEncoder().encode(layouts), forKey: "layouts")
+        }
+        activeLayoutID = defaults.string(forKey: "activeLayoutID").flatMap(UUID.init(uuidString:))
+            .flatMap { id in layouts.contains { $0.id == id } ? id : nil } ?? layouts[0].id
     }
 
     var gestureSettings: GestureSettings {

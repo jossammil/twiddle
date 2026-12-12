@@ -1,19 +1,34 @@
 import HIDKit
 import SwiftUI
 
-/// Left button · scroll strip · right button.
+/// Left button · scroll strip · right button. Vertical when it sits beside the trackpad.
 struct ClickBar: View {
     @Environment(InputHub.self) private var hub
     var height: CGFloat = 62
+    var vertical = false
+    var showScroll = true
 
     var body: some View {
-        HStack(spacing: 8) {
-            ClickPad(button: .left)
-            ScrollStrip()
-                .frame(width: 58)
-            ClickPad(button: .right)
+        if vertical {
+            VStack(spacing: 8) {
+                ClickPad(button: .left)
+                if showScroll {
+                    ScrollStrip()
+                }
+                ClickPad(button: .right)
+            }
+            .frame(width: height)
+        } else {
+            HStack(spacing: 8) {
+                ClickPad(button: .left)
+                if showScroll {
+                    ScrollStrip()
+                        .frame(width: 58)
+                }
+                ClickPad(button: .right)
+            }
+            .frame(height: height)
         }
-        .frame(height: height)
     }
 }
 
@@ -53,6 +68,7 @@ struct ScrollStrip: View {
     @Environment(InputHub.self) private var hub
     @State private var lastY: CGFloat?
     @State private var active = false
+    @State private var stripHeight: CGFloat = 60
 
     var body: some View {
         RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -72,6 +88,7 @@ struct ScrollStrip: View {
                 .padding(.vertical, 10)
             )
             .contentShape(Rectangle())
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stripHeight = $0 }
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
@@ -89,7 +106,7 @@ struct ScrollStrip: View {
                         lastY = nil
                         // A tap scrolls one step toward the tapped end.
                         if abs(value.translation.height) < 4 {
-                            let up = value.location.y < 30
+                            let up = value.location.y < stripHeight / 2
                             // Hosts with natural scrolling invert the wheel.
                             let pageUp: Double = hub.settings.platform.defaultNaturalScroll ? -3 : 3
                             hub.haptic(0.4)
