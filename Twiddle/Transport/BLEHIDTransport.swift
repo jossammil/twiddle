@@ -56,7 +56,7 @@ struct LinkStats: Equatable {
 /// The computer pairs with it from its own Bluetooth settings; nothing is
 /// installed on the computer.
 @Observable
-final class BLEHIDTransport: NSObject, InputTransport {
+final class BLEHIDTransport: NSObject, MultiHostTransport {
     let kind = TransportKind.bluetooth
     private(set) var status: TransportStatus = .off
     /// Keyboard LED state reported by the host (bit 1 = Caps Lock).
@@ -66,6 +66,16 @@ final class BLEHIDTransport: NSObject, InputTransport {
     }
     /// Called when the number of computers using the keyboard/mouse changes.
     @ObservationIgnored var onHostsChanged: ((Int) -> Void)?
+    /// Every device connected right now, oldest first.
+    private(set) var hosts: [ConnectedHost] = []
+    /// The device that gets input; the others stay connected but idle.
+    private(set) var activeHostID: String?
+    @ObservationIgnored var onActiveHostChanged: ((String?) -> Void)?
+    /// Keep advertising while connected, so a second device can connect too.
+    var stayVisible = true {
+        didSet { if oldValue != stayVisible { restartAdvertising() } }
+    }
+    @ObservationIgnored private var centrals: [String: CBCentral] = [:]
 
     var advertisedName: String {
         didSet { if oldValue != advertisedName { restartAdvertising() } }
@@ -151,8 +161,42 @@ final class BLEHIDTransport: NSObject, InputTransport {
         queue = []
         pendingMotion = nil
         resetLink()
-        connectedHosts = 0
+        forgetHosts()
         status = .off
+    }
+
+    // MARK: Several devices
+
+    static func hostID(_ central: CBCentral) -> String { "ble:" + central.identifier.uuidString }
+
+    /// Only the active device gets reports (nil sends to all, used before any is chosen).
+    private var target: [CBCentral]? {
+        activeHostID.flatMap { centrals[$0] }.map { [$0] }
+    }
+
+    func activate(_ id: String) {
+        guard id != activeHostID, centrals[id] != nil else { return }
+        // Let go of anything held on the device being left.
+        send([.releaseAll])
+        flush()
+        queue = []
+        pendingMotion = nil
+        builder = ReportBuilder()
+        lastButtons = 0
+        activeHostID = id
+        onActiveHostChanged?(id)
+        measureLink(after: [0.3])
+        updateStatus()
+    }
+
+    private func forgetHosts() {
+        centrals = [:]
+        hosts = []
+        connectedHosts = 0
+        if activeHostID != nil {
+            activeHostID = nil
+            onActiveHostChanged?(nil)
+        }
     }
 
     func send(_ events: [InputEvent]) {
@@ -263,7 +307,7 @@ final class BLEHIDTransport: NSObject, InputTransport {
     private func restartAdvertising() {
         guard let manager, manager.state == .poweredOn, servicesReady, wantsRunning else { return }
         manager.stopAdvertising()
-        guard connectedHosts == 0 else { return }
+        guard connectedHosts == 0 || stayVisible else { return }
         manager.startAdvertising([
             CBAdvertisementDataLocalNameKey: advertisedName,
             CBAdvertisementDataServiceUUIDsKey: [GATT.hidAdvertised],
@@ -333,7 +377,7 @@ final class BLEHIDTransport: NSObject, InputTransport {
                 queue.removeFirst()
                 continue
             }
-            if manager.updateValue(Data(report.payload), for: characteristic, onSubscribedCentrals: nil) {
+            if manager.updateValue(Data(report.payload), for: characteristic, onSubscribedCentrals: target) {
                 queue.removeFirst()
                 sentCounter += 1
             } else {
@@ -390,7 +434,7 @@ final class BLEHIDTransport: NSObject, InputTransport {
         calibration = .filling
         var accepted = 0
         while accepted < Self.probeLimit,
-              manager.updateValue(probe, for: mouse, onSubscribedCentrals: nil) {
+              manager.updateValue(probe, for: mouse, onSubscribedCentrals: target) {
             accepted += 1
         }
         stats.buffer = accepted
@@ -416,7 +460,7 @@ final class BLEHIDTransport: NSObject, InputTransport {
     private func continueCalibration() {
         guard case .measuring(let start, var sent) = calibration, let manager,
               let mouse = inputs[ReportDescriptor.ReportID.mouse] else { return }
-        while manager.updateValue(probe, for: mouse, onSubscribedCentrals: nil) {
+        while manager.updateValue(probe, for: mouse, onSubscribedCentrals: target) {
             sent += 1
         }
         let elapsed = CACurrentMediaTime() - start
@@ -493,7 +537,7 @@ final class BLEHIDTransport: NSObject, InputTransport {
             return
         }
         if connectedHosts > 0 {
-            status = .connected(connectedHosts == 1 ? "Computer connected" : "\(connectedHosts) computers connected")
+            status = .connected(connectedHosts == 1 ? "Computer connected" : "\(connectedHosts) devices connected")
         } else if servicesReady {
             status = .waiting
         }
@@ -527,9 +571,9 @@ extension BLEHIDTransport: @preconcurrency CBPeripheralManagerDelegate {
         case .poweredOff:
             status = .unavailable("Bluetooth is off")
             servicesReady = false
-            connectedHosts = 0
             subscriptions = [:]
             resetLink()
+            forgetHosts()
         case .unauthorized:
             status = .unauthorized
         case .unsupported:
@@ -562,21 +606,32 @@ extension BLEHIDTransport: @preconcurrency CBPeripheralManagerDelegate {
                            didSubscribeTo characteristic: CBCharacteristic) {
         let isNewHost = subscriptions[central.identifier, default: 0] == 0
         subscriptions[central.identifier, default: 0] += 1
+        connectedHosts = subscriptions.count
         if isNewHost {
+            let id = Self.hostID(central)
+            centrals[id] = central
+            hosts.append(ConnectedHost(id: id, since: .now))
             peripheral.setDesiredConnectionLatency(.low, for: central)
             startStatsTimer()
-            // Measure once subscriptions settle, and again after the host has
-            // had time to change the connection parameters.
-            measureLink(after: [1.5, 8])
+            if activeHostID == nil {
+                activeHostID = id
+                onActiveHostChanged?(id)
+                // Measure once subscriptions settle, and again after the host has
+                // had time to change the connection parameters.
+                measureLink(after: [1.5, 8])
+            } else {
+                // The device just reached for is the one to use.
+                activate(id)
+                measureLink(after: [1.5, 8])
+            }
         }
-        connectedHosts = subscriptions.count
         if characteristic === battery {
             peripheral.updateValue(Data([batteryPercent]), for: battery!, onSubscribedCentrals: [central])
         } else if let data = value(for: characteristic), let mutable = characteristic as? CBMutableCharacteristic {
             // Hosts may stall until they get a first (empty) report.
             peripheral.updateValue(data, for: mutable, onSubscribedCentrals: [central])
         }
-        peripheral.stopAdvertising()
+        if !stayVisible { peripheral.stopAdvertising() }
         updateStatus()
     }
 
@@ -585,6 +640,20 @@ extension BLEHIDTransport: @preconcurrency CBPeripheralManagerDelegate {
         let remaining = subscriptions[central.identifier, default: 1] - 1
         subscriptions[central.identifier] = remaining > 0 ? remaining : nil
         connectedHosts = subscriptions.count
+        if remaining <= 0 {
+            let id = Self.hostID(central)
+            centrals[id] = nil
+            hosts.removeAll { $0.id == id }
+            if activeHostID == id {
+                queue = []
+                pendingMotion = nil
+                lastButtons = 0
+                builder = ReportBuilder()
+                activeHostID = hosts.last?.id
+                onActiveHostChanged?(activeHostID)
+                if activeHostID != nil { measureLink(after: [0.3]) }
+            }
+        }
         if connectedHosts == 0 {
             queue = []
             pendingMotion = nil

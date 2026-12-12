@@ -69,6 +69,8 @@ final class AppSettings {
     var airMouseSpeed: Double { didSet { save(airMouseSpeed, "airMouseSpeed") } }
     var haptics: Bool { didSet { save(haptics, "haptics") } }
     var keepAwake: Bool { didSet { save(keepAwake, "keepAwake") } }
+    /// Keep advertising while connected, so a second device can connect too.
+    var stayVisible: Bool { didSet { save(stayVisible, "stayVisible") } }
     var advertisedName: String { didSet { save(advertisedName, "advertisedName") } }
     var transport: TransportKind { didSet { save(transport.rawValue, "transport") } }
     /// Most pointer reports per second over Bluetooth; -1 = automatic, 0 = no limit.
@@ -125,6 +127,7 @@ final class AppSettings {
         airMouseSpeed = defaults.object(forKey: "airMouseSpeed") as? Double ?? 1.0
         haptics = defaults.object(forKey: "haptics") as? Bool ?? true
         keepAwake = defaults.object(forKey: "keepAwake") as? Bool ?? true
+        stayVisible = defaults.object(forKey: "stayVisible") as? Bool ?? true
         advertisedName = defaults.string(forKey: "advertisedName") ?? "Twiddle"
         transport = TransportKind(rawValue: defaults.string(forKey: "transport") ?? "") ?? .bluetooth
         // Key renamed when Auto became the default, so earlier fixed choices start over.

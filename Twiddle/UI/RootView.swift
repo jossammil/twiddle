@@ -39,6 +39,7 @@ struct RootView: View {
     @SceneStorage("drawerOpen") private var drawerOpen = true
     @SceneStorage("pointerMode") private var pointerMode: PointerMode = .trackpad
     @State private var showSettings = false
+    @State private var showDevices = false
     @State private var editorAlignment: Alignment = .bottom
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
@@ -66,6 +67,19 @@ struct RootView: View {
         }
         .animation(.spring(duration: 0.3), value: hub.editingLayout)
         .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(isPresented: $showDevices) { DevicesView() }
+        .overlay(alignment: .top) {
+            NewDeviceBanner()
+                .padding(.top, 44)
+                .padding(.horizontal, 12)
+                .animation(.spring(duration: 0.3), value: hub.newDeviceID)
+        }
+        // Whatever is set while a device is in use is remembered for that device.
+        .onChange(of: hub.settings.platform) { _, _ in hub.rememberForActiveDevice() }
+        .onChange(of: hub.settings.activeLayoutID) { _, _ in hub.rememberForActiveDevice() }
+        .onChange(of: hub.settings.pointerSpeed) { _, _ in hub.rememberForActiveDevice() }
+        .onChange(of: hub.settings.scrollSpeed) { _, _ in hub.rememberForActiveDevice() }
+        .onChange(of: hub.settings.stayVisible) { _, visible in hub.bluetooth.stayVisible = visible }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { hub.releaseAll() }
             if phase == .active, hub.settings.autoCheckUpdates {
@@ -91,7 +105,7 @@ struct RootView: View {
         let p = hub.settings.layout.portrait
         let keysShown = drawerOpen || !p.showPad
         return VStack(spacing: 8) {
-            TopBar(pointerMode: $pointerMode, drawerOpen: $drawerOpen, showSettings: $showSettings)
+            TopBar(pointerMode: $pointerMode, drawerOpen: $drawerOpen, showSettings: $showSettings, showDevices: $showDevices)
             if p.keysOnTop || !p.showPad {
                 portraitKeys(p, shown: keysShown)
             }
@@ -127,7 +141,7 @@ struct RootView: View {
         let topBarInColumn = l.compactTopBar && l.showPad && columnWidth > 0
         return VStack(spacing: 6) {
             if !topBarInColumn {
-                TopBar(pointerMode: $pointerMode, drawerOpen: $drawerOpen, showSettings: $showSettings)
+                TopBar(pointerMode: $pointerMode, drawerOpen: $drawerOpen, showSettings: $showSettings, showDevices: $showDevices)
             }
             HStack(alignment: .top, spacing: 10) {
                 if l.showPad && l.padSide == .left {
@@ -150,7 +164,7 @@ struct RootView: View {
     private func keysColumn(shown: Bool, topBar: Bool) -> some View {
         VStack(spacing: 8) {
             if topBar {
-                TopBar(pointerMode: $pointerMode, drawerOpen: $drawerOpen, showSettings: $showSettings)
+                TopBar(pointerMode: $pointerMode, drawerOpen: $drawerOpen, showSettings: $showSettings, showDevices: $showDevices)
             }
             HStack {
                 ModifierBar()
@@ -239,6 +253,7 @@ struct TopBar: View {
     @Binding var pointerMode: PointerMode
     @Binding var drawerOpen: Bool
     @Binding var showSettings: Bool
+    @Binding var showDevices: Bool
 
     var body: some View {
         HStack(spacing: 4) {
@@ -249,13 +264,15 @@ struct TopBar: View {
                     }
                 }
             Spacer(minLength: 0)
-            Button { showSettings = true } label: {
+            Button {
+                if hub.multiHost != nil { showDevices = true } else { showSettings = true }
+            } label: {
                 HStack(spacing: 7) {
                     StatusDot(status: hub.status)
-                    Image(systemName: hub.transport.kind.symbol)
+                    Image(systemName: hub.activeProfile?.platform.symbol ?? hub.transport.kind.symbol)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Theme.secondaryLabel)
-                    Text(hub.status.label)
+                    Text(hub.statusLabel)
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
                         .lineLimit(1)
                         .foregroundStyle(Theme.label)
@@ -265,7 +282,8 @@ struct TopBar: View {
                 .background(Capsule().fill(Theme.surface))
                 .overlay(Capsule().strokeBorder(Theme.surfaceEdge, lineWidth: 1))
             }
-            .accessibilityLabel("Connection: \(hub.status.label)")
+            .accessibilityLabel("Connection: \(hub.statusLabel)")
+            .accessibilityHint(hub.multiHost != nil ? "Shows connected devices" : "")
             Spacer(minLength: 0)
             iconButton(pointerMode == .trackpad ? "cursorarrow.motionlines" : "rectangle.and.hand.point.up.left",
                        label: pointerMode == .trackpad ? "Switch to air mouse" : "Switch to trackpad") {

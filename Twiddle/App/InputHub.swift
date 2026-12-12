@@ -15,6 +15,10 @@ final class InputHub {
     /// Connects from the phone to computers that won't pair from their side.
     let connector = HostConnector()
     let simulated: SimulatedTransport?
+    /// What Twiddle remembers about each device it has controlled.
+    let profiles = DeviceProfiles()
+    /// A device seen for the first time, waiting to be named.
+    var newDeviceID: String?
 
     /// Modifiers applied to the next key or click only.
     private(set) var oneShot: Modifiers = []
@@ -38,6 +42,82 @@ final class InputHub {
         #endif
         let connector = connector
         bluetooth.onHostsChanged = { connector.hostsChanged($0) }
+        bluetooth.stayVisible = settings.stayVisible
+        bluetooth.onActiveHostChanged = { [weak self] in self?.activeHostChanged($0) }
+        simulated?.onActiveHostChanged = { [weak self] in self?.activeHostChanged($0) }
+    }
+
+    // MARK: Devices
+
+    /// The transport in use, if it can hold several devices at once.
+    var multiHost: MultiHostTransport? { transport as? MultiHostTransport }
+
+    var activeProfile: DeviceProfile? {
+        multiHost?.activeHostID.flatMap { profiles[$0] }
+    }
+
+    /// The connection pill: the device's name once it has one.
+    var statusLabel: String {
+        guard status.isConnected, let multiHost, let profile = activeProfile else { return status.label }
+        let others = multiHost.hosts.count - 1
+        return others > 0 ? "\(profile.name) +\(others)" : profile.name
+    }
+
+    /// Make the next connected device the one that gets input.
+    func switchToNextDevice() {
+        guard let multiHost, multiHost.hosts.count > 1 else {
+            notice("Only one device is connected")
+            return
+        }
+        let ids = multiHost.hosts.map(\.id)
+        let next = ids.firstIndex(of: multiHost.activeHostID ?? "").map { ids[($0 + 1) % ids.count] } ?? ids[0]
+        activate(next)
+    }
+
+    /// The saved profile for a device, or a fresh one (saved only if the user saves it).
+    func profile(for id: String) -> DeviceProfile {
+        profiles[id] ?? DeviceProfile(id: id, name: profiles.unusedName(), platform: settings.platform,
+                                      layoutID: settings.activeLayoutID)
+    }
+
+    func activate(_ id: String) {
+        haptic()
+        multiHost?.activate(id)
+    }
+
+    private func activeHostChanged(_ id: String?) {
+        guard let id else { return }
+        if var profile = profiles[id] {
+            profile.lastUsed = .now
+            profiles[id] = profile
+            apply(profile)
+            if (multiHost?.hosts.count ?? 0) > 1 { notice("Now controlling \(profile.name)") }
+        } else {
+            profiles[id] = DeviceProfile(id: id, name: profiles.unusedName(), platform: settings.platform,
+                                         layoutID: settings.activeLayoutID,
+                                         pointerSpeed: settings.pointerSpeed, scrollSpeed: settings.scrollSpeed)
+            newDeviceID = id
+        }
+    }
+
+    private func apply(_ profile: DeviceProfile) {
+        if settings.platform != profile.platform { settings.platform = profile.platform }
+        if let layout = profile.layoutID, layout != settings.activeLayoutID,
+           settings.layouts.contains(where: { $0.id == layout }) {
+            settings.activeLayoutID = layout
+        }
+        if let speed = profile.pointerSpeed, speed != settings.pointerSpeed { settings.pointerSpeed = speed }
+        if let speed = profile.scrollSpeed, speed != settings.scrollSpeed { settings.scrollSpeed = speed }
+    }
+
+    /// Settings changed while a device is in use become that device's.
+    func rememberForActiveDevice() {
+        guard let id = multiHost?.activeHostID, var profile = profiles[id] else { return }
+        profile.platform = settings.platform
+        profile.layoutID = settings.activeLayoutID
+        profile.pointerSpeed = settings.pointerSpeed
+        profile.scrollSpeed = settings.scrollSpeed
+        if profile != profiles[id] { profiles[id] = profile }
     }
 
     var transport: InputTransport {
@@ -212,11 +292,6 @@ final class InputHub {
         oneShot = []
         locked = []
         send([.releaseAll])
-    }
-
-    /// Make the next connected device the one that gets input.
-    func switchToNextDevice() {
-        notice("Only one device is connected")
     }
 
     func notice(_ text: String) {

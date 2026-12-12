@@ -58,3 +58,21 @@ protocol InputTransport: AnyObject {
     func stop()
     func send(_ events: [InputEvent])
 }
+
+/// A device connected to the phone at the same time as others.
+struct ConnectedHost: Identifiable, Equatable {
+    /// Stable across connections: "ble:<central UUID>".
+    let id: String
+    let since: Date
+}
+
+/// A transport that can stay connected to several devices and send to one at a time.
+@MainActor
+protocol MultiHostTransport: InputTransport {
+    var hosts: [ConnectedHost] { get }
+    var activeHostID: String? { get }
+    /// Called when the device getting input changes (nil: none connected).
+    var onActiveHostChanged: ((String?) -> Void)? { get set }
+    /// Let go of everything on the current device and send to `id` from now on.
+    func activate(_ id: String)
+}
