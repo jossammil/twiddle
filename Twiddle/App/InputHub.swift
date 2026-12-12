@@ -126,7 +126,12 @@ final class InputHub {
     }
 
     func perform(_ action: SystemAction) {
-        combo(action.combo(for: settings.platform))
+        guard let steps = action.steps(for: settings.platform) else {
+            notice("\(action.title) isn't available on \(settings.platform.displayName)")
+            return
+        }
+        haptic()
+        send(withOneShot(MacroPlan.immediateEvents(steps, platform: settings.platform)))
     }
 
     /// Hold a key down (host auto-repeats) — pair with `keyUp`.
@@ -207,6 +212,11 @@ final class InputHub {
         oneShot = []
         locked = []
         send([.releaseAll])
+    }
+
+    /// Make the next connected device the one that gets input.
+    func switchToNextDevice() {
+        notice("Only one device is connected")
     }
 
     func notice(_ text: String) {

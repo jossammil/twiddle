@@ -126,12 +126,17 @@ struct SettingsView: View {
                     LabeledSlider(title: "Scroll speed", value: $settings.scrollSpeed, range: 0.03...0.4)
                     Toggle("Natural scrolling", isOn: $settings.naturalScroll)
                     Toggle("Scroll momentum", isOn: $settings.scrollInertia)
-                    Toggle("Three-finger swipes", isOn: $settings.multiFingerGestures)
-                    Toggle("Pinch to zoom", isOn: $settings.pinchToZoom)
+                    NavigationLink {
+                        GestureSettingsView()
+                    } label: {
+                        LabeledContent("Gestures & edge scrolling") {
+                            Text(settings.edgeScroll == .off && !settings.bottomEdgeHorizontal ? "" : "Edges on")
+                        }
+                    }
                 } header: {
                     Text("Scrolling & Gestures")
                 } footer: {
-                    Text("Natural: content follows your fingers. Three fingers: swipe left/right for spaces or desktops, up for Mission Control, down for app windows.")
+                    Text("Natural: content follows your fingers. Choose what three- and four-finger swipes, taps and pinches do, and turn on one-finger scrolling along the trackpad's edges.")
                 }
 
                 Section("Feedback") {

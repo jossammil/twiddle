@@ -85,7 +85,7 @@ struct AppSwitcherStrip: View {
 
     private var holdKey: KeyUsage {
         let combo = SystemAction.appSwitcher.combo(for: hub.settings.platform)
-        return combo.modifiers.usages.first ?? .leftGUI
+        return combo?.modifiers.usages.first ?? .leftGUI
     }
 
     private func step(back: Bool) {

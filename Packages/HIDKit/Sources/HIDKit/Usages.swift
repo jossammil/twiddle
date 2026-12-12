@@ -52,6 +52,8 @@ public struct KeyUsage: RawRepresentable, Hashable, Sendable, Codable {
     public static let f13 = KeyUsage(0x68), f14 = KeyUsage(0x69), f15 = KeyUsage(0x6A)
     public static let f16 = KeyUsage(0x6B), f17 = KeyUsage(0x6C), f18 = KeyUsage(0x6D)
     public static let f19 = KeyUsage(0x6E), f20 = KeyUsage(0x6F)
+    /// The Windows/Android "menu" key.
+    public static let application = KeyUsage(0x65)
     // Modifiers
     public static let leftControl = KeyUsage(0xE0), leftShift = KeyUsage(0xE1)
     public static let leftAlt = KeyUsage(0xE2), leftGUI = KeyUsage(0xE3)
@@ -116,6 +118,18 @@ public struct ConsumerUsage: RawRepresentable, Hashable, Sendable, Codable {
     public static let showAllApplications = ConsumerUsage(0x02A2)
     public static let keyboardBrightnessUp = ConsumerUsage(0x0079)
     public static let keyboardBrightnessDown = ConsumerUsage(0x007A)
+    // Remote-control and Android keys.
+    public static let power = ConsumerUsage(0x0030)
+    public static let menu = ConsumerUsage(0x0040)
+    public static let channelUp = ConsumerUsage(0x009C)
+    public static let channelDown = ConsumerUsage(0x009D)
+    public static let fastForward = ConsumerUsage(0x00B3)
+    public static let rewind = ConsumerUsage(0x00B4)
+    /// AC Home: Home on Android.
+    public static let acHome = ConsumerUsage(0x0223)
+    /// AC Back: Back on Android.
+    public static let acBack = ConsumerUsage(0x0224)
+    public static let acForward = ConsumerUsage(0x0225)
 }
 
 /// Generic Desktop system control usages (0x81 power down, 0x82 sleep, 0x83 wake up).

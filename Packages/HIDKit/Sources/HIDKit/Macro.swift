@@ -8,6 +8,17 @@ public enum MacroStep: Codable, Hashable, Sendable {
     case consumer(ConsumerUsage)
     case system(SystemAction)
     case click(MouseButton)
+    /// Hold a key until a matching `keyUp` (or the macro ends).
+    case keyDown(KeyUsage)
+    case keyUp(KeyUsage)
+    /// Hold a mouse button, e.g. to drag or to grab a Quest panel's handle.
+    case buttonDown(MouseButton)
+    case buttonUp(MouseButton)
+    /// Wheel clicks: positive dy scrolls up, positive dx scrolls right.
+    case scroll(dx: Int, dy: Int)
+    /// Move the pointer by this many pixels.
+    case move(dx: Int, dy: Int)
+    case repeatSteps(count: Int, steps: [MacroStep])
 
     public func summary(platform: HostPlatform) -> String {
         switch self {
@@ -23,6 +34,23 @@ public enum MacroStep: Codable, Hashable, Sendable {
             return action.title
         case let .click(button):
             return "\(button.title) click"
+        case let .keyDown(key):
+            return "Hold \(KeyMap.label(for: key))"
+        case let .keyUp(key):
+            return "Release \(KeyMap.label(for: key))"
+        case let .buttonDown(button):
+            return "Hold \(button.title.lowercased()) button"
+        case let .buttonUp(button):
+            return "Release \(button.title.lowercased()) button"
+        case let .scroll(dx, dy):
+            var parts: [String] = []
+            if dy != 0 { parts.append(dy > 0 ? "up \(dy)" : "down \(-dy)") }
+            if dx != 0 { parts.append(dx > 0 ? "right \(dx)" : "left \(-dx)") }
+            return "Scroll " + (parts.isEmpty ? "0" : parts.joined(separator: ", "))
+        case let .move(dx, dy):
+            return "Move pointer \(dx), \(dy)"
+        case let .repeatSteps(count, steps):
+            return "Repeat \(count)× (\(steps.count) step\(steps.count == 1 ? "" : "s"))"
         }
     }
 }
@@ -67,6 +95,7 @@ public enum MacroPlan {
 
     public static func expand(_ steps: [MacroStep], platform: HostPlatform) -> [Item] {
         var items: [Item] = []
+        var held: [InputEvent] = []
         for step in steps {
             switch step {
             case let .combo(combo):
@@ -78,12 +107,44 @@ public enum MacroPlan {
             case let .consumer(usage):
                 items.append(.events(InputEvent.press(usage)))
             case let .system(action):
-                items.append(.events(action.combo(for: platform).events))
+                if let steps = action.steps(for: platform) {
+                    items += expand(steps, platform: platform)
+                }
             case let .click(button):
                 items.append(.events(InputEvent.click(button)))
+            case let .keyDown(key):
+                items.append(.events([.key(key, down: true)]))
+                held.append(.key(key, down: false))
+            case let .keyUp(key):
+                items.append(.events([.key(key, down: false)]))
+                held.removeAll { $0 == .key(key, down: false) }
+            case let .buttonDown(button):
+                items.append(.events([.button(button, down: true)]))
+                held.append(.button(button, down: false))
+            case let .buttonUp(button):
+                items.append(.events([.button(button, down: false)]))
+                held.removeAll { $0 == .button(button, down: false) }
+            case let .scroll(dx, dy):
+                items.append(.events([.scroll(dx: Double(dx), dy: Double(dy))]))
+            case let .move(dx, dy):
+                items.append(.events([.move(dx: Double(dx), dy: Double(dy))]))
+            case let .repeatSteps(count, inner):
+                for _ in 0..<min(max(count, 0), 200) {
+                    items += expand(inner, platform: platform)
+                }
             }
         }
+        // Never leave a key or button stuck down.
+        if !held.isEmpty { items.append(.events(held)) }
         return items
+    }
+
+    /// The events of a plan with no waits in it, sent at once.
+    public static func immediateEvents(_ steps: [MacroStep], platform: HostPlatform) -> [InputEvent] {
+        expand(steps, platform: platform).flatMap { item -> [InputEvent] in
+            if case let .events(events) = item { return events }
+            return []
+        }
     }
 }
 
@@ -112,6 +173,17 @@ public extension SystemAction {
         case .find: "Find"
         case .save: "Save"
         case .newTab: "New Tab"
+        case .home: "Home"
+        case .back: "Back"
+        case .forward: "Forward"
+        case .recents: "Recent Apps"
+        case .menu: "Menu"
+        case .assistant: "Assistant"
+        case .addressBar: "Address Bar"
+        case .reload: "Reload"
+        case .nextTab: "Next Tab"
+        case .previousTab: "Previous Tab"
+        case .closeTab: "Close Tab"
         }
     }
 
@@ -139,6 +211,17 @@ public extension SystemAction {
         case .find: "text.magnifyingglass"
         case .save: "square.and.arrow.down"
         case .newTab: "plus.square.on.square"
+        case .home: "house"
+        case .back: "chevron.backward"
+        case .forward: "chevron.forward"
+        case .recents: "square.stack"
+        case .menu: "line.3.horizontal"
+        case .assistant: "mic.circle"
+        case .addressBar: "link"
+        case .reload: "arrow.clockwise"
+        case .nextTab: "arrow.right.to.line"
+        case .previousTab: "arrow.left.to.line"
+        case .closeTab: "xmark"
         }
     }
 }
@@ -159,6 +242,7 @@ public extension MouseButton {
 public enum MediaKey: String, CaseIterable, Codable, Sendable {
     case playPause, nextTrack, previousTrack, mute, volumeUp, volumeDown
     case brightnessUp, brightnessDown, missionControl, launchpad, search, dictation, doNotDisturb
+    case fastForward, rewind, channelUp, channelDown, power
 
     public var usage: ConsumerUsage {
         switch self {
@@ -175,6 +259,11 @@ public enum MediaKey: String, CaseIterable, Codable, Sendable {
         case .search: .search
         case .dictation: .voiceCommand
         case .doNotDisturb: .doNotDisturb
+        case .fastForward: .fastForward
+        case .rewind: .rewind
+        case .channelUp: .channelUp
+        case .channelDown: .channelDown
+        case .power: .power
         }
     }
 
@@ -193,6 +282,11 @@ public enum MediaKey: String, CaseIterable, Codable, Sendable {
         case .search: "Search"
         case .dictation: "Dictation"
         case .doNotDisturb: "Do Not Disturb"
+        case .fastForward: "Fast Forward"
+        case .rewind: "Rewind"
+        case .channelUp: "Channel Up"
+        case .channelDown: "Channel Down"
+        case .power: "Power"
         }
     }
 
@@ -211,6 +305,11 @@ public enum MediaKey: String, CaseIterable, Codable, Sendable {
         case .search: "magnifyingglass"
         case .dictation: "mic"
         case .doNotDisturb: "moon.fill"
+        case .fastForward: "forward.fill"
+        case .rewind: "backward.fill"
+        case .channelUp: "chevron.up.square"
+        case .channelDown: "chevron.down.square"
+        case .power: "power"
         }
     }
 }

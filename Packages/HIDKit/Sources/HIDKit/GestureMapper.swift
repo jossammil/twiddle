@@ -26,17 +26,47 @@ public struct GestureSettings: Sendable, Equatable {
     public var pinchToZoom: Bool = true
     public var scrollInertia: Bool = true
     public var platform: HostPlatform = .mac
+    /// Gestures the user reassigned; the rest do `GestureAction.standard`.
+    public var bindings: [TrackpadGesture: GestureAction] = [:]
+    /// One finger dragged along these edges scrolls instead of moving the pointer.
+    public var edgeScroll: EdgeScroll = .off
+    /// Width of the edge scroll zones, in points.
+    public var edgeWidth: Double = 36
+    /// One finger along the bottom edge scrolls sideways.
+    public var bottomEdgeHorizontal = false
 
     public init() {}
+
+    public func action(for gesture: TrackpadGesture) -> GestureAction {
+        bindings[gesture] ?? .standard(for: gesture, platform: platform)
+    }
+}
+
+/// Which side edges of the trackpad scroll with one finger.
+public enum EdgeScroll: String, CaseIterable, Codable, Sendable, Identifiable {
+    case off, left, right, both
+
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .off: "Off"
+        case .left: "Left"
+        case .right: "Right"
+        case .both: "Both"
+        }
+    }
 }
 
 /// Turns raw multitouch frames into pointer, click, scroll and shortcut events.
 ///
 /// - 1 finger: move. Tap: left click. Tap, then touch again and drag: drag.
 /// - 2 fingers: scroll (with inertia), pinch to zoom. Tap: right click.
-/// - 3 fingers: swipe left/right for spaces, up for Mission Control, down for app windows. Tap: middle click.
+/// - 3 and 4 fingers: swipes and taps run their assigned actions (spaces, Mission Control, … by default).
+/// - 1 finger starting in an edge zone: scroll.
 public struct GestureMapper: Sendable {
     public var settings: GestureSettings
+    /// Size of the touch surface in points, for the edge zones.
+    public var surfaceSize: (width: Double, height: Double) = (0, 0)
 
     // Tunables
     static let tapMaxDuration = 0.22
@@ -45,8 +75,11 @@ public struct GestureMapper: Sendable {
     static let swipeThreshold = 55.0
     static let pinchStep = 40.0
     static let decideDistance = 12.0
+    /// One finger along an edge covers less ground than two in the middle.
+    static let edgeScrollBoost = 1.5
 
     private enum TwoFingerMode { case undecided, scroll, pinch }
+    private enum EdgeMode { case vertical, horizontal }
 
     private var active: [Int: TouchPoint] = [:]
     private var sessionStart: Double = 0
@@ -67,6 +100,9 @@ public struct GestureMapper: Sendable {
     /// Smoothed finger speed (points per second) for acceleration, so per-frame
     /// noise in touch samples doesn't make the gain jump around.
     private var smoothedSpeed = 0.0
+    private var edgeMode: EdgeMode?
+    /// Gesture actions the app has to run itself (macros, switching device).
+    private var pending: [GestureAction] = []
 
     public init(settings: GestureSettings = GestureSettings()) {
         self.settings = settings
@@ -74,6 +110,14 @@ public struct GestureMapper: Sendable {
 
     public var isTracking: Bool { !active.isEmpty }
     public var hasInertia: Bool { inertia != nil }
+    /// One finger is scrolling in an edge zone.
+    public var isEdgeScrolling: Bool { edgeMode != nil && active.count == 1 }
+
+    /// Actions fired since the last call that the app must run (macros, device switching).
+    public mutating func takePending() -> [GestureAction] {
+        defer { pending = [] }
+        return pending
+    }
 
     /// Feed the complete set of touches currently on the surface after any change.
     public mutating func update(touches: [TouchPoint], time: Double) -> [InputEvent] {
@@ -88,7 +132,8 @@ public struct GestureMapper: Sendable {
             sessionMaxFingers = 0
             sessionTravel = 0
             swipeFired = false
-            if touches.count == 1 && time - lastTapEnd < Self.dragWindow && settings.tapToClick {
+            edgeMode = touches.count == 1 ? edgeZone(touches[0]) : nil
+            if touches.count == 1 && edgeMode == nil && time - lastTapEnd < Self.dragWindow && settings.tapToClick {
                 dragging = true
                 out.append(.button(.left, down: true))
             }
@@ -114,6 +159,7 @@ public struct GestureMapper: Sendable {
             twoFingerMode = .undecided
             scrollVelocity = (0, 0)
             smoothedSpeed = 0
+            if touches.count != 1 { edgeMode = nil }
             return out
         }
 
@@ -127,11 +173,20 @@ public struct GestureMapper: Sendable {
 
         switch touches.count {
         case 1:
-            out += pointer(dx: dx, dy: dy, dt: dt)
+            if let edgeMode {
+                let ex = edgeMode == .horizontal ? dx : 0
+                let ey = edgeMode == .vertical ? dy : 0
+                let blend = 0.35
+                scrollVelocity = (scrollVelocity.x * (1 - blend) + ex / dt * blend,
+                                  scrollVelocity.y * (1 - blend) + ey / dt * blend)
+                out += scrollEvents(dx: ex * Self.edgeScrollBoost, dy: ey * Self.edgeScrollBoost)
+            } else {
+                out += pointer(dx: dx, dy: dy, dt: dt)
+            }
         case 2:
             out += twoFinger(touches: touches, centroid: c, dx: dx, dy: dy, dt: dt)
         default:
-            out += swipe(centroid: c)
+            out += swipe(centroid: c, fingers: touches.count)
         }
         return out
     }
@@ -197,11 +252,11 @@ public struct GestureMapper: Sendable {
             var out: [InputEvent] = []
             while pinchSteps < steps {
                 pinchSteps += 1
-                out += SystemAction.zoomIn.combo(for: settings.platform).events
+                out += fire(.pinchOut)
             }
             while pinchSteps > steps {
                 pinchSteps -= 1
-                out += SystemAction.zoomOut.combo(for: settings.platform).events
+                out += fire(.pinchIn)
             }
             return out
         case .scroll:
@@ -214,20 +269,36 @@ public struct GestureMapper: Sendable {
         }
     }
 
-    private mutating func swipe(centroid c: (x: Double, y: Double)) -> [InputEvent] {
+    private mutating func swipe(centroid c: (x: Double, y: Double), fingers: Int) -> [InputEvent] {
         guard settings.multiFingerGestures, !swipeFired else { return [] }
         let dx = c.x - phaseStartCentroid.x
         let dy = c.y - phaseStartCentroid.y
         guard max(abs(dx), abs(dy)) > Self.swipeThreshold else { return [] }
         swipeFired = true
-        let action: SystemAction
-        if abs(dx) > abs(dy) {
-            // Fingers move left → reveal the space to the right, like a Mac trackpad.
-            action = dx < 0 ? .nextSpace : .previousSpace
-        } else {
-            action = dy < 0 ? .missionControl : .appWindows
+        return fire(TrackpadGesture.swipe(fingers: fingers, dx: dx, dy: dy))
+    }
+
+    /// Events for an action that can be sent right away; anything else waits for the app.
+    private mutating func fire(_ gesture: TrackpadGesture) -> [InputEvent] {
+        let action = settings.action(for: gesture)
+        guard let steps = action.steps else {
+            pending.append(action)
+            return []
         }
-        return action.combo(for: settings.platform).events
+        return MacroPlan.immediateEvents(steps, platform: settings.platform)
+    }
+
+    private func edgeZone(_ t: TouchPoint) -> EdgeMode? {
+        let (w, h) = surfaceSize
+        guard w > 0, h > 0 else { return nil }
+        let e = settings.edgeWidth
+        if settings.bottomEdgeHorizontal && t.y > h - e { return .horizontal }
+        switch settings.edgeScroll {
+        case .off: return nil
+        case .left: return t.x < e ? .vertical : nil
+        case .right: return t.x > w - e ? .vertical : nil
+        case .both: return t.x < e || t.x > w - e ? .vertical : nil
+        }
     }
 
     private mutating func endSession(time: Double) -> [InputEvent] {
@@ -251,11 +322,12 @@ public struct GestureMapper: Sendable {
             case 2:
                 out += InputEvent.click(.right)
             case 3:
-                out += InputEvent.click(.middle)
+                out += settings.multiFingerGestures ? fire(.threeTap) : InputEvent.click(.middle)
             default:
-                break
+                if settings.multiFingerGestures { out += fire(.fourTap) }
             }
-        } else if sessionMaxFingers == 2 && twoFingerMode == .scroll && settings.scrollInertia {
+        } else if settings.scrollInertia
+                    && ((sessionMaxFingers == 2 && twoFingerMode == .scroll) || (sessionMaxFingers == 1 && edgeMode != nil)) {
             let speed = hypot(scrollVelocity.x, scrollVelocity.y)
             if speed > 250 {
                 inertia = scrollVelocity

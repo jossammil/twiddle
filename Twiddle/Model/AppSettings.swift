@@ -57,6 +57,13 @@ final class AppSettings {
     var tapToClick: Bool { didSet { save(tapToClick, "tapToClick") } }
     var multiFingerGestures: Bool { didSet { save(multiFingerGestures, "multiFingerGestures") } }
     var pinchToZoom: Bool { didSet { save(pinchToZoom, "pinchToZoom") } }
+    var edgeScroll: EdgeScroll { didSet { save(edgeScroll.rawValue, "edgeScroll") } }
+    var edgeWidth: Double { didSet { save(edgeWidth, "edgeWidth") } }
+    var bottomEdgeHorizontal: Bool { didSet { save(bottomEdgeHorizontal, "bottomEdgeHorizontal") } }
+    /// Gestures the user reassigned.
+    var gestureBindings: [TrackpadGesture: GestureAction] {
+        didSet { defaults.set(try? JSONEncoder().encode(gestureBindings), forKey: "gestureBindings") }
+    }
     var airMouseSpeed: Double { didSet { save(airMouseSpeed, "airMouseSpeed") } }
     var haptics: Bool { didSet { save(haptics, "haptics") } }
     var keepAwake: Bool { didSet { save(keepAwake, "keepAwake") } }
@@ -107,6 +114,11 @@ final class AppSettings {
         tapToClick = defaults.object(forKey: "tapToClick") as? Bool ?? true
         multiFingerGestures = defaults.object(forKey: "multiFingerGestures") as? Bool ?? true
         pinchToZoom = defaults.object(forKey: "pinchToZoom") as? Bool ?? true
+        edgeScroll = EdgeScroll(rawValue: defaults.string(forKey: "edgeScroll") ?? "") ?? .off
+        edgeWidth = defaults.object(forKey: "edgeWidth") as? Double ?? 36
+        bottomEdgeHorizontal = defaults.object(forKey: "bottomEdgeHorizontal") as? Bool ?? false
+        gestureBindings = defaults.data(forKey: "gestureBindings")
+            .flatMap { try? JSONDecoder().decode([TrackpadGesture: GestureAction].self, from: $0) } ?? [:]
         airMouseSpeed = defaults.object(forKey: "airMouseSpeed") as? Double ?? 1.0
         haptics = defaults.object(forKey: "haptics") as? Bool ?? true
         keepAwake = defaults.object(forKey: "keepAwake") as? Bool ?? true
@@ -144,6 +156,10 @@ final class AppSettings {
         s.multiFingerGestures = multiFingerGestures
         s.pinchToZoom = pinchToZoom
         s.platform = platform
+        s.edgeScroll = edgeScroll
+        s.edgeWidth = edgeWidth
+        s.bottomEdgeHorizontal = bottomEdgeHorizontal
+        s.bindings = gestureBindings
         return s
     }
 

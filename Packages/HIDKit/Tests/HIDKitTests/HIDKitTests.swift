@@ -180,7 +180,7 @@ import Testing
             events += g.update(touches: [TouchPoint(id: 1, x: 100, y: 200), TouchPoint(id: 2, x: x, y: 200 - Double(i))],
                                time: Double(i) * 0.016)
         }
-        let zoomIn = SystemAction.zoomIn.combo(for: .mac).events
+        let zoomIn = SystemAction.zoomIn.combo(for: .mac)!.events
         #expect(Array(events.prefix(zoomIn.count)) == zoomIn)
         #expect(!events.contains { if case .scroll = $0 { true } else { false } })
     }
@@ -257,7 +257,7 @@ import Testing
         _ = g.update(touches: t(200), time: 0)
         _ = g.update(touches: t(180), time: 0.02)
         let e = g.update(touches: t(100), time: 0.05)
-        #expect(e == SystemAction.missionControl.combo(for: .mac).events)
+        #expect(e == SystemAction.missionControl.combo(for: .mac)!.events)
         #expect(g.update(touches: t(20), time: 0.08).isEmpty) // fires once
     }
 }
@@ -277,5 +277,148 @@ import Testing
         #expect(items.count == 3)
         #expect(items[1] == .wait(milliseconds: 50))
         #expect(items[2] == .events(KeyCombo(.control, .v).events))
+    }
+}
+
+@Suite struct GestureBindingTests {
+    func mapper(_ change: (inout GestureSettings) -> Void = { _ in }) -> GestureMapper {
+        var s = GestureSettings()
+        s.acceleration = false
+        s.pointerSpeed = 1
+        change(&s)
+        var g = GestureMapper(settings: s)
+        g.surfaceSize = (300, 400)
+        return g
+    }
+
+    func fingers(_ n: Int, x: Double = 100, y: Double) -> [TouchPoint] {
+        (0..<n).map { TouchPoint(id: $0 + 1, x: x + Double($0) * 30, y: y) }
+    }
+
+    @Test func rightEdgeScrollsWithOneFinger() {
+        var g = mapper { $0.edgeScroll = .right }
+        _ = g.update(touches: [TouchPoint(id: 1, x: 290, y: 200)], time: 0)
+        #expect(g.isEdgeScrolling)
+        let e = g.update(touches: [TouchPoint(id: 1, x: 291, y: 180)], time: 0.016)
+        guard case let .scroll(dx, dy) = e.first else {
+            Issue.record("expected scroll, got \(e)")
+            return
+        }
+        #expect(dx == 0)
+        #expect(dy > 0)
+    }
+
+    @Test func edgeTapStillClicks() {
+        var g = mapper { $0.edgeScroll = .both }
+        _ = g.update(touches: [TouchPoint(id: 1, x: 5, y: 200)], time: 0)
+        #expect(g.update(touches: [], time: 0.1) == InputEvent.click(.left))
+    }
+
+    @Test func middleOfPadStillMovesWithEdgesOn() {
+        var g = mapper { $0.edgeScroll = .both }
+        _ = g.update(touches: [TouchPoint(id: 1, x: 150, y: 200)], time: 0)
+        #expect(g.update(touches: [TouchPoint(id: 1, x: 160, y: 200)], time: 0.016) == [.move(dx: 10, dy: 0)])
+    }
+
+    @Test func bottomEdgeScrollsSideways() {
+        var g = mapper { $0.bottomEdgeHorizontal = true }
+        _ = g.update(touches: [TouchPoint(id: 1, x: 150, y: 390)], time: 0)
+        let e = g.update(touches: [TouchPoint(id: 1, x: 170, y: 391)], time: 0.016)
+        guard case let .scroll(dx, dy) = e.first else {
+            Issue.record("expected scroll, got \(e)")
+            return
+        }
+        #expect(dy == 0)
+        #expect(dx != 0)
+    }
+
+    @Test func fourFingerSwipeUsesItsOwnBinding() {
+        var g = mapper { $0.bindings[.fourSwipeUp] = .system(.lockScreen) }
+        _ = g.update(touches: fingers(4, y: 300), time: 0)
+        _ = g.update(touches: fingers(4, y: 280), time: 0.02)
+        let e = g.update(touches: fingers(4, y: 200), time: 0.05)
+        #expect(e == SystemAction.lockScreen.combo(for: .mac)!.events)
+    }
+
+    @Test func macroBindingIsHandedToTheApp() {
+        let id = UUID()
+        var g = mapper { $0.bindings[.threeTap] = .macro(id) }
+        _ = g.update(touches: fingers(3, y: 200), time: 0)
+        #expect(g.update(touches: [], time: 0.1).isEmpty)
+        #expect(g.takePending() == [.macro(id)])
+        #expect(g.takePending().isEmpty)
+    }
+
+    @Test func noneDisablesAGesture() {
+        var g = mapper { $0.bindings[.threeSwipeUp] = GestureAction.none }
+        _ = g.update(touches: fingers(3, y: 300), time: 0)
+        _ = g.update(touches: fingers(3, y: 280), time: 0.02)
+        #expect(g.update(touches: fingers(3, y: 200), time: 0.05).isEmpty)
+    }
+
+    @Test func pinchUsesBinding() {
+        var g = mapper { $0.bindings[.pinchOut] = .media(.volumeUp) }
+        var events: [InputEvent] = []
+        events += g.update(touches: [TouchPoint(id: 1, x: 100, y: 200), TouchPoint(id: 2, x: 140, y: 200)], time: 0)
+        for i in 1...20 {
+            events += g.update(touches: [TouchPoint(id: 1, x: 100, y: 200), TouchPoint(id: 2, x: 140 + Double(i) * 5, y: 200)],
+                               time: Double(i) * 0.016)
+        }
+        #expect(events.prefix(2) == InputEvent.press(.volumeUp)[...])
+    }
+}
+
+@Suite struct PlatformTests {
+    @Test func androidHomeAndBackAreConsumerKeys() {
+        for platform in [HostPlatform.quest, .androidTV] {
+            #expect(SystemAction.home.steps(for: platform) == [.consumer(.acHome)])
+            #expect(SystemAction.back.steps(for: platform) == [.consumer(.acBack)])
+            #expect(SystemAction.copy.steps(for: platform) == [.combo(KeyCombo(.control, .c))])
+        }
+    }
+
+    @Test func unsupportedActionsAreNil() {
+        #expect(SystemAction.nextSpace.steps(for: .quest) == nil)
+        #expect(SystemAction.home.steps(for: .mac) == nil)
+        #expect(SystemAction.quitApp.isAvailable(on: .androidTV) == false)
+        #expect(SystemAction.back.steps(for: .mac) == [.combo(KeyCombo(.command, .leftBracket))])
+    }
+
+    @Test func everyActionHasStepsSomewhere() {
+        for action in SystemAction.allCases {
+            #expect(HostPlatform.allCases.contains { action.isAvailable(on: $0) }, "\(action)")
+        }
+    }
+
+    @Test func androidScrollsLikeWindows() {
+        #expect(!HostPlatform.quest.defaultNaturalScroll)
+        #expect(HostPlatform.quest.primary == .control)
+    }
+}
+
+@Suite struct MacroStepTests {
+    @Test func heldButtonIsReleasedAtTheEnd() {
+        let items = MacroPlan.expand([.buttonDown(.left), .scroll(dx: 0, dy: 3)], platform: .quest)
+        #expect(items.last == .events([.button(.left, down: false)]))
+    }
+
+    @Test func releasedButtonIsNotReleasedTwice() {
+        let items = MacroPlan.expand([.buttonDown(.left), .buttonUp(.left)], platform: .quest)
+        #expect(items == [.events([.button(.left, down: true)]), .events([.button(.left, down: false)])])
+    }
+
+    @Test func repeatExpands() {
+        let items = MacroPlan.expand([.repeatSteps(count: 3, steps: [.scroll(dx: 0, dy: -1)])], platform: .mac)
+        #expect(items.count == 3)
+    }
+
+    @Test func systemStepUsesConsumerKeyOnAndroid() {
+        #expect(MacroPlan.immediateEvents([.system(.back)], platform: .quest) == InputEvent.press(.acBack))
+    }
+
+    @Test func newStepsRoundTripJSON() throws {
+        let steps: [MacroStep] = [.keyDown(.leftShift), .move(dx: 5, dy: -5), .repeatSteps(count: 2, steps: [.click(.left)])]
+        let decoded = try JSONDecoder().decode([MacroStep].self, from: JSONEncoder().encode(steps))
+        #expect(decoded == steps)
     }
 }
