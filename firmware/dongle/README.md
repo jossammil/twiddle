@@ -58,7 +58,7 @@ Paired devices reconnect on their own. The dongle uses one Bluetooth device at a
 
 **Forget the phone:** hold **BOOT** for 3 seconds. Then forget the dongle on the iPhone too (Settings → Bluetooth) before pairing again. Paired Bluetooth devices are kept.
 
-**Not finding the phone?** Turn on Settings → Devices → "Let a second device connect" in Twiddle, or disconnect the other computer first.
+**Not finding the phone?** In Twiddle, tap the connection pill and turn on "Let a second device connect", or disconnect the other computer first.
 
 ## How it works
 

@@ -1,6 +1,6 @@
 # Twiddle
 
-Turn your iPhone into a **trackpad, keyboard, media remote and macropad** for your Mac, PC, iPad, Linux box or Android device, over plain Bluetooth. **Nothing to install on the computer.** It pairs like any Bluetooth keyboard and mouse.
+Turn your iPhone into a **trackpad, keyboard, media remote and macropad** for your Mac, PC, iPad, Linux box or Android device, over plain Bluetooth. With the optional [USB dongle](#usb-dongle) it also drives TVs and the Meta Quest. **Nothing to install on the computer.** It pairs like any Bluetooth keyboard and mouse.
 
 <p align="center"><img src="Twiddle/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="128" alt="Twiddle icon"></p>
 
@@ -8,6 +8,9 @@ Turn your iPhone into a **trackpad, keyboard, media remote and macropad** for yo
 
 - **Multitouch trackpad.** Tap to click, tap-then-drag, two-finger scroll with momentum, two-finger tap for right click, pinch to zoom, and three-finger swipes for spaces, Mission Control and app windows.
 - **Click buttons and a scroll strip** under the trackpad.
+- **Layouts you arrange.** Put the trackpad on the left or right, resize or hide the keys, and move the click buttons above, below, beside the pad or out of the way. Portrait and landscape are set separately. Presets: Pad left, Pad right, Full trackpad and Keys only. Hold the rotate button at the top → **Edit Layout…** to change things live, with the phone next to your keyboard.
+- **Edge scrolling.** One finger along the left or right edge of the trackpad scrolls, like a laptop touchpad; the bottom edge can scroll sideways (Settings → Gestures & edge scrolling).
+- **Custom gestures.** Choose what three- and four-finger swipes and taps and pinches do: a system action, a click, a media key, any macro, or switching devices.
 - **Sticky modifiers ⇧ ⌃ ⌥ ⌘.** Tap once for the next key, twice to lock.
 - **Aa:** type with the iPhone keyboard, including dictation. You can also type the phone's clipboard into the computer, or compose longer text first.
 - **Fn:** Esc, F1–F12, navigation keys, brightness, Mission Control, Spotlight, dictation, Do Not Disturb and sleep.
@@ -15,7 +18,9 @@ Turn your iPhone into a **trackpad, keyboard, media remote and macropad** for yo
 - **Macropad (#):** pages of buttons for shortcuts, text, pauses, media keys and clicks. Each button can run a sequence of these. Edit, export and import them as JSON.
 - **App launcher:** tiles that open apps through Spotlight or Start, plus an app switcher (⌘Tab).
 - **Air mouse:** hold the pad and point by turning the phone.
-- **Per-OS shortcuts:** pick macOS, Windows, Linux or iPadOS, and gestures and macros use the right keys.
+- **Per-OS shortcuts:** pick macOS, Windows, Linux, iPadOS, Meta Quest or Google TV, and gestures, panels and macros use the right keys. Quest and Google TV get Home, Back, Menu, Assistant and remote-style pages.
+- **Two devices at once.** Tap the connection pill at the top to open **Devices**, turn on "Let a second device connect", and pair the second one. Tap a device in that list to switch to it. Held keys are let go on the old device.
+- **Per-device profiles.** Each device remembers its name, kind, layout and speeds, which apply when you switch to it. A new device gets a "Name it" banner; edit or delete profiles in Devices.
 
 ## How it works
 
@@ -26,6 +31,7 @@ The iPhone acts as a standard **Bluetooth LE HID-over-GATT** keyboard and mouse,
 | HID report descriptor, report encoding, US key map, gestures, macros | `Packages/HIDKit` (pure Swift, unit-tested) |
 | Bluetooth HID peripheral | `Twiddle/Transport/BLEHIDTransport.swift` |
 | UI (SwiftUI + a UIKit multitouch view) | `Twiddle/UI` |
+| USB / Bluetooth relay dongle (ESP32-S3) | `firmware/dongle` |
 
 The report descriptor covers a keyboard with LEDs, a 5-button mouse with 16-bit motion plus a wheel and horizontal pan, consumer (media) keys, and system sleep. **Hosts cache it.** After an update that changes `ReportDescriptor.version`, forget the device on the computer and pair it again.
 
@@ -114,6 +120,8 @@ python3 scripts/fake-vnc-server.py
 
 - **Wi-Fi mode** for Linux desktops and other VNC servers, and over a USB cable using Personal Hotspot.
 - More keyboard layouts besides US ANSI.
+- Settle the Meta Quest defaults: the Fn panel on the Quest platform has a **Try** row (Meta, Meta ⏎, Esc, Fwd, Menu, PrtSc) for checking what each key does in the headset.
+- Measure and tune latency through the dongle's Bluetooth output.
 
 ## License
 
