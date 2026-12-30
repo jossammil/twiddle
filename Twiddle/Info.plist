@@ -40,6 +40,8 @@
 	<array>
 		<string>_rfb._tcp</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Twiddle uses the camera to read text shown as QR codes on a screen.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Twiddle connects to your computer's Screen Sharing over the local network.</string>
 	<key>NSMotionUsageDescription</key>

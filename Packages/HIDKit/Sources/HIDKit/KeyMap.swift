@@ -18,6 +18,8 @@ public enum KeyMap {
         }
         let rest: [(Character, KeyUsage)] = [
             (" ", .space), ("\n", .returnKey), ("\r", .returnKey), ("\t", .tab),
+            // Windows line breaks: two characters in the text, but one Character in Swift.
+            ("\r\n", .returnKey),
             ("-", .minus), ("=", .equal), ("[", .leftBracket), ("]", .rightBracket),
             ("\\", .backslash), (";", .semicolon), ("'", .quote), ("`", .grave),
             (",", .comma), (".", .period), ("/", .slash),
@@ -78,7 +80,7 @@ public enum KeyMap {
 
     private static let keysyms: [UInt8: UInt32] = {
         var map: [UInt8: UInt32] = [:]
-        for (ch, key) in unshifted where ch.isASCII && ch != "\n" && ch != "\r" && ch != "\t" {
+        for (ch, key) in unshifted where ch.isASCII && ch != "\n" && ch != "\r" && ch != "\r\n" && ch != "\t" {
             map[key.rawValue] = UInt32(ch.asciiValue!)
         }
         let special: [(KeyUsage, UInt32)] = [
@@ -130,7 +132,7 @@ public enum KeyMap {
         }
         if (0x3A...0x45).contains(key.rawValue) { return "F\(key.rawValue - 0x3A + 1)" }
         if (0x68...0x6F).contains(key.rawValue) { return "F\(key.rawValue - 0x68 + 13)" }
-        if let ch = unshifted.first(where: { $0.value == key && $0.key != "\n" && $0.key != "\r" && $0.key != "\t" })?.key {
+        if let ch = unshifted.first(where: { $0.value == key && $0.key != "\n" && $0.key != "\r" && $0.key != "\r\n" && $0.key != "\t" })?.key {
             return String(ch).uppercased()
         }
         return String(format: "0x%02X", key.rawValue)

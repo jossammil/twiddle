@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="%CSP%">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="light dark">
+  <title>Twiddle Clip</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%230a7d5a' d='M1 1h6v6H1zm2 2v2h2V3zm6-2h6v6H9zm2 2v2h2V3zM1 9h6v6H1zm2 2v2h2v-2zm6-2h2v2H9zm2 2h2v2h-2zm2-2h2v2h-2zM9 13h2v2H9zm4 0h2v2h-2z'/%3E%3C/svg%3E">
+  <style>/*%CSS%*/</style>
+</head>
+<body>
+  <header>
+    <h1>Twiddle Clip</h1>
+    <p>Move text from this screen to a phone with QR codes. The text goes only through the camera: this page sends nothing anywhere.</p>
+  </header>
+  <p id="notice" role="status" hidden></p>
+
+  <main>
+    <section id="got" hidden aria-labelledby="got-title">
+      <h2 id="got-title">Text from the computer</h2>
+      <textarea id="got-text" readonly rows="8" aria-label="The text"></textarea>
+      <div class="row">
+        <button id="copy" class="primary" type="button">Copy</button>
+        <button id="share" type="button" hidden>Share…</button>
+        <button id="again" type="button">Scan another</button>
+      </div>
+      <p id="got-about" class="note"></p>
+    </section>
+
+    <section id="scan" aria-labelledby="scan-title">
+      <h2 id="scan-title">On the phone</h2>
+      <p id="scan-about">Open this page on the computer, show the text there, and scan it here.</p>
+      <div id="camera" hidden>
+        <video id="video" muted playsinline></video>
+        <progress id="progress" value="0" max="1" aria-label="Codes read"></progress>
+        <p id="counted" role="status">Point the camera at the code</p>
+      </div>
+      <div class="row">
+        <button id="start" class="primary" type="button">Scan a code</button>
+        <button id="stop" type="button" hidden>Stop</button>
+      </div>
+    </section>
+
+    <section id="send" aria-labelledby="send-title">
+      <h2 id="send-title">On the computer</h2>
+      <div class="row">
+        <button id="read" class="primary" type="button">Show what I copied</button>
+        <button id="clear" type="button" hidden>Clear</button>
+      </div>
+      <textarea id="text" rows="3" spellcheck="false" autocomplete="off" placeholder="…or paste it here" aria-label="Text to send"></textarea>
+
+      <div id="shown" hidden>
+        <figure>
+          <canvas id="code" role="img" aria-label="QR code of the text"></canvas>
+          <figcaption id="about" role="status"></figcaption>
+        </figure>
+        <div id="moving" class="row" hidden>
+          <span class="group" role="group" aria-label="Speed">
+            <button type="button" data-speed="slow">Slow</button>
+            <button type="button" data-speed="normal">Normal</button>
+            <button type="button" data-speed="fast">Fast</button>
+          </span>
+          <button id="pause" type="button">Pause</button>
+        </div>
+        <label id="plain-row" class="check"><input id="plain" type="checkbox"> Plain text, without a link <span class="note">(Some phones then offer a web search for it.)</span></label>
+        <dl>
+          <dt>With Twiddle</dt>
+          <dd>Tap <b>Aa → Scan</b> and point the phone at the code.</dd>
+          <dt>With any other phone</dt>
+          <dd id="how-one">Point its camera at the code and open the link. The page shows the text with a <b>Copy</b> button.</dd>
+          <dd id="how-many" hidden><canvas id="opener" role="img" aria-label="QR code that opens the scanner page"></canvas><span>Point its camera at this small code and open the link. Then tap <b>Scan a code</b> there and point the phone at the moving codes.</span></dd>
+        </dl>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>The part of a link after the # stays in the phone's browser; it isn't sent to the website. This page saves nothing. You can also save it as a file and open that without a network.</p>
+    <p><a href="https://github.com/jossammil/twiddle/tree/main/web/clip">How it works</a></p>
+  </footer>
+  <script type="module">/*%JS%*/</script>
+</body>
+</html>

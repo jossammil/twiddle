@@ -134,6 +134,12 @@ import Testing
         #expect(events.count == KeyMap.events(typing: "it's ").events.count)
     }
 
+    @Test func windowsLineBreaksAreOneReturn() {
+        let (events, skipped) = KeyMap.events(typing: "a\r\nb\n")
+        #expect(skipped == 0)
+        #expect(events == KeyMap.events(typing: "a\nb\n").events)
+    }
+
     @Test func keysymsCoverBasics() {
         #expect(KeyMap.keysym(for: .a) == 0x61)
         #expect(KeyMap.keysym(for: .returnKey) == 0xFF0D)
