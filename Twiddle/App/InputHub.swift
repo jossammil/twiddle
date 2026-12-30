@@ -17,6 +17,8 @@ final class InputHub {
     let simulated: SimulatedTransport?
     /// What Twiddle remembers about each device it has controlled.
     let profiles = DeviceProfiles()
+    /// Texts read off a screen or pasted in, for this session only.
+    let clips = Clips()
     /// A device seen for the first time, waiting to be named.
     var newDeviceID: String?
 

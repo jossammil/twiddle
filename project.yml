@@ -74,6 +74,7 @@ targets:
         UIBackgroundModes:
           - bluetooth-peripheral
         NSBluetoothAlwaysUsageDescription: Twiddle uses Bluetooth to act as a keyboard and mouse for your computer.
+        NSCameraUsageDescription: Twiddle uses the camera to read text shown as QR codes on a screen.
         NSMotionUsageDescription: Twiddle uses motion sensors for the air mouse.
         NSLocalNetworkUsageDescription: Twiddle connects to your computer's Screen Sharing over the local network.
         NSBonjourServices:

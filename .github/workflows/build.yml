@@ -62,6 +62,30 @@ jobs:
           name: Twiddle-dongle
           path: dist/twiddle-dongle-esp32s3.bin
 
+  clip:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/clip
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+      - name: Test the page in Chrome
+        run: npm run e2e
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Twiddle-clip
+          path: web/clip/dist/index.html
+
   publish:
     needs: [ios, dongle]
     if: github.event_name == 'push'
@@ -74,6 +98,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: Twiddle-{ipa,dongle}
           merge-multiple: true
 
       - name: Version
@@ -117,10 +142,11 @@ jobs:
             dist/twiddle-dongle-esp32s3.bin \
             --title "Twiddle $VERSION" --generate-notes
 
-  # The browser installer for the dongle, on GitHub Pages. Runs once Pages is
+  # The browser installer for the dongle and the page that shows text as QR
+  # codes (web/clip), on GitHub Pages. Runs once Pages is
   # turned on for the repository (Settings → Pages → Source: GitHub Actions).
   installer:
-    needs: dongle
+    needs: [dongle, clip]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.repository.has_pages
     runs-on: ubuntu-latest
     permissions:
@@ -136,6 +162,11 @@ jobs:
         with:
           name: Twiddle-dongle
           path: site/dongle
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Twiddle-clip
+          path: site/clip
 
       - name: Assemble site
         run: |

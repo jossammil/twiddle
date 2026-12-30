@@ -7,6 +7,12 @@ struct KeyboardPanel: View {
     @Environment(InputHub.self) private var hub
     @State private var focused = true
     @State private var showComposer = false
+    @State private var clipsSheet: ClipsSheet?
+
+    private enum ClipsSheet: Int, Identifiable {
+        case list, scan
+        var id: Int { rawValue }
+    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -46,6 +52,18 @@ struct KeyboardPanel: View {
                 .buttonStyle(KeyButtonStyle(height: 40))
                 .frame(width: 56)
             }
+            HStack(spacing: 6) {
+                Button { openClips(.scan) } label: {
+                    Label("Scan", systemImage: "qrcode.viewfinder")
+                }
+                .buttonStyle(KeyButtonStyle(height: 40, font: .system(size: 14, weight: .medium, design: .rounded)))
+                .accessibilityHint("Reads text off the computer's screen with the camera")
+
+                Button { openClips(.list) } label: {
+                    Label(hub.clips.all.isEmpty ? "Clips" : "Clips (\(hub.clips.all.count))", systemImage: "list.clipboard")
+                }
+                .buttonStyle(KeyButtonStyle(height: 40, font: .system(size: 14, weight: .medium, design: .rounded)))
+            }
             KeyCaptureField(isFocused: $focused,
                             onText: { hub.type($0) },
                             onBackspace: { hub.tap(.backspace) },
@@ -60,7 +78,16 @@ struct KeyboardPanel: View {
             }
                 .presentationDetents([.medium])
         }
+        .sheet(item: $clipsSheet, onDismiss: { focused = true }) { sheet in
+            ClipsView(scanFirst: sheet == .scan)
+        }
         .onAppear { focused = true }
+    }
+
+    /// The iPhone keyboard would cover the sheet.
+    private func openClips(_ sheet: ClipsSheet) {
+        focused = false
+        clipsSheet = sheet
     }
 }
 

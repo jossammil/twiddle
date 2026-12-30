@@ -13,6 +13,8 @@ Turn your iPhone into a **trackpad, keyboard, media remote and macropad** for yo
 - **Custom gestures.** Choose what three- and four-finger swipes and taps and pinches do: a system action, a click, a media key, any macro, or switching devices.
 - **Sticky modifiers ⇧ ⌃ ⌥ ⌘.** Tap once for the next key, twice to lock.
 - **Aa:** type with the iPhone keyboard, including dictation. You can also type the phone's clipboard into the computer, or compose longer text first.
+- **Scan:** read text off the computer's screen, exactly, with the phone's camera. See [Text from the computer](#text-from-the-computer).
+- **Clips:** the last 20 texts you scanned or pasted, to copy, share or type into the computer. They are never saved.
 - **Fn:** Esc, F1–F12, navigation keys, brightness, Mission Control, Spotlight, dictation, Do Not Disturb and sleep.
 - **Media:** play/pause, next and previous track, volume and brightness.
 - **Macropad (#):** pages of buttons for shortcuts, text, pauses, media keys and clicks. Each button can run a sequence of these. Edit, export and import them as JSON.
@@ -32,6 +34,7 @@ The iPhone acts as a standard **Bluetooth LE HID-over-GATT** keyboard and mouse,
 | Bluetooth HID peripheral | `Twiddle/Transport/BLEHIDTransport.swift` |
 | UI (SwiftUI + a UIKit multitouch view) | `Twiddle/UI` |
 | USB / Bluetooth relay dongle (ESP32-S3) | `firmware/dongle` |
+| Text as QR codes: the web page, and the reader in the app | `web/clip`, `ClipCode.swift` in HIDKit |
 
 The report descriptor covers a keyboard with LEDs, a 5-button mouse with 16-bit motion plus a wheel and horizontal pan, consumer (media) keys, and system sleep. **Hosts cache it.** After an update that changes `ReportDescriptor.version`, forget the device on the computer and pair it again.
 
@@ -79,6 +82,20 @@ Bluetooth from an iPhone to a Mac delivers pointer movement only about every 30 
 
 The password stays in the iPhone's Keychain. Twiddle sends only input and never draws the screen. Media and volume keys don't work over Wi-Fi; use Bluetooth for those.
 
+## Text from the computer
+
+A keyboard can't read a computer's clipboard, but a camera can read its screen. Nothing is installed on the computer, and the text goes over no network.
+
+1. On the computer, open **[jossammil.github.io/twiddle/clip](https://jossammil.github.io/twiddle/clip/)** in any browser. (Twiddle can type the address for you: **Aa → Scan → Type the address into the computer**.)
+2. Copy some text there and click **Show what I copied**, or paste it into the box. The page shows it as a QR code, or as a series of moving codes if it is long.
+3. In Twiddle, tap **Aa → Scan** and point the phone at the screen. The text is copied to the iPhone and kept in **Clips**.
+
+Accents, emoji and curly quotes arrive as they were. Missed codes don't matter: any codes will do, once there are enough of them.
+
+**Without Twiddle,** point any phone's camera at the code and open the link. The page shows the text with a **Copy** button, and for long texts it scans the moving codes itself. The text is in the part of the link after the `#`, which browsers don't send to the website.
+
+[Plank](https://github.com/jossammil/plank) shows tables as the same codes. [web/clip/PROTOCOL.md](web/clip/PROTOCOL.md) describes them.
+
 ## USB dongle
 
 For TVs, BIOS screens and computers without Bluetooth, an ESP32-S3 board (about $10) can act as a wired USB keyboard and mouse that Twiddle drives over Bluetooth. Google TV is one example: its Bluetooth pairing screen hides iPhone keyboards, but it accepts USB mice and keyboards, pointer included.
@@ -100,6 +117,12 @@ To run the HID logic tests:
 
 ```bash
 swift test --package-path Packages/HIDKit
+```
+
+To build and test the web page for text from the computer (needs Node):
+
+```bash
+cd web/clip && npm ci && npm test && npm run build && npm run e2e
 ```
 
 To build an unsigned `.ipa` into `dist/`:
